@@ -1,7 +1,7 @@
 {
   "name": "roblox-studio",
-  "version": "0.10.1",
-  "description": "Claude Code skills for making Roblox games in Roblox Studio, called with /gelo or @gelo: idea validation, production planning, Luau code, UI design, animation and VFX, maps, security and performance audits, launch and live-ops, and more to come.",
+  "version": "0.11.0",
+  "description": "Claude Code skills for making Roblox games in Roblox Studio, called with /gelo or @gelo: idea validation, production planning, Luau code, UI design, animation and VFX, 3D props in Blender, maps, security and performance audits, launch and live-ops, and more to come.",
   "author": {
     "name": "G3LO1"
   },

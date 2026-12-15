@@ -79,6 +79,8 @@ jobs:
         run: bash tests/roblox-map-builder/run.sh
       - name: Animation & VFX
         run: bash tests/roblox-animation-vfx/run.sh
+      - name: Model generator CLI (offline, KayKit fixtures)
+        run: python3 -m unittest discover -s tests/roblox-model-generator
       - name: Installers (install.sh, install.ps1)
         run: bash tests/install/run.sh
       - name: Lint template
@@ -109,5 +111,7 @@ jobs:
         run: |
           python tests/roblox-animation-vfx/model_batch_test.py plugins/roblox-studio/skills/roblox-animation-vfx/scripts/model_batch.py plugins/roblox-studio/skills/roblox-animation-vfx/assets/examples/models.json "$RUNNER_TEMP/blender"
           lune run tests/roblox-animation-vfx/model_specs_test "$RUNNER_TEMP/blender/models/build/models/ModelSpecs.luau"
+      - name: blender_prop.py checkpoint in both styles (contract, palette, budget, render, card) + GLB import
+        run: python tests/roblox-model-generator/blender_smoke.py plugins/roblox-studio/skills/roblox-model-generator/scripts/blender_prop.py "$RUNNER_TEMP/model"
       - name: anim_accept.py on the R15 + R6 example (feet, root, grip, clipping, loops, markers)
         run: python tests/roblox-animation-vfx/anim_accept_test.py plugins/roblox-studio/skills/roblox-animation-vfx/scripts/anim_accept.py plugins/roblox-studio/skills/roblox-animation-vfx/assets/examples/animations.json "$RUNNER_TEMP/accept"

@@ -1,11 +1,11 @@
 ---
 name: "gelo"
-description: "One name for all the gelo Roblox Studio skills: the entry point and router. Use whenever a message starts with or contains /gelo or @gelo (alone or followed by a task, e.g. '/gelo map', '@gelo check my scripts'), addresses gelo by name ('gelo, ...', 'hej gelo'), asks what gelo can do, or wants to take a Roblox game from idea to launch step by step without naming a skill. Picks the matching roblox-* skill (idea validation, production plan, Luau code, UI, animation and VFX, map, security and performance audit, launch and live-ops), loads it and follows it, and chains them in pipeline order for bigger jobs. Triggers: '/gelo', '@gelo', 'gelo pomóż', 'co umiesz gelo', 'zrób grę w robloxie od zera', 'od czego zacząć grę w robloxie'."
+description: "One name for all the gelo Roblox Studio skills: the entry point and router. Use whenever a message starts with or contains /gelo or @gelo (alone or followed by a task, e.g. '/gelo map', '@gelo check my scripts'), addresses gelo by name ('gelo, ...', 'hej gelo'), asks what gelo can do, or wants to take a Roblox game from idea to launch step by step without naming a skill. Picks the matching roblox-* skill (idea validation, production plan, Luau code, UI, animation and VFX, model generation, map, security and performance audit, launch and live-ops), loads it and follows it, and chains them in pipeline order for bigger jobs. Triggers: '/gelo', '@gelo', 'gelo pomóż', 'co umiesz gelo', 'zrób grę w robloxie od zera', 'od czego zacząć grę w robloxie'."
 ---
 
 # gelo
 
-Goal: the user remembers one name, not eight. `/gelo <task>` or `@gelo <task>` (or just a message to gelo) gets routed to the right Roblox skill, which then does the real work exactly as written. gelo itself only routes, chains and hands off; it adds no rules on top of the skills.
+Goal: the user remembers one name, not a list of tools. `/gelo <task>` or `@gelo <task>` (or just a message to gelo) gets routed to the right Roblox skill, which then does the real work exactly as written. gelo itself only routes, chains and hands off; it adds no rules on top of the skills.
 
 Answer in the user's language.
 
@@ -27,9 +27,10 @@ Answer in the user's language.
 | 6 | `map`, `world`, `level` | `roblox-map-builder` | Maps, terrain, buildings, lighting, props in any style, validated for scale and performance. |
 | 7 | `audit`, `security`, `lag` | `roblox-security-perf-audit` | Exploitable remotes, backdoors, data loss, lag; scanner, place audit, prioritized fixes. |
 | 8 | `launch`, `store`, `liveops` | `roblox-launch-kit` | Publishing requirements, store page and assets check, pricing, ads, analytics, events, 30-day live-ops. |
+| Optional | `model`, `mesh`, `3d` | `roblox-model-generator` | Build a prop in Blender, use external textures, export to Studio and prepare a Figma model card. |
 <!-- gelo:routes:end -->
 
-Two skills fit: take the earlier pipeline step that is not done yet. Still a coin flip: ask once.
+For a new mesh from a reference, use the optional model route; for an existing mesh needing batch preparation, use animation/VFX. For pipeline requests with two matching steps, take the earlier unfinished step. Still a coin flip: ask once.
 
 ## 3. Load the skill, then follow it
 Load the whole skill before doing anything, then follow it as if the user had called it directly (its own questions, scripts, checks and report format):
