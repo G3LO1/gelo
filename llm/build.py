@@ -68,7 +68,8 @@ def knowledge_file(skill: Path) -> str:
     for ref in refs:
         out += [f"## File: references/{ref.name}", "", ref.read_text(encoding="utf-8").strip() + "\n"]
     included = {skill / "SKILL.md", *refs}
-    other = sorted(p.relative_to(skill).as_posix() for p in skill.rglob("*") if p.is_file() and p not in included)
+    other = sorted(p.relative_to(skill).as_posix() for p in skill.rglob("*")
+                   if p.is_file() and p not in included and "__pycache__" not in p.parts)
     if other:
         out += [
             "## Files not included here",

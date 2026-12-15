@@ -1,0 +1,31 @@
+<svg width="1120" height="690" viewBox="0 0 1120 690" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" font-family="Inter, Arial, sans-serif">
+  <title>gelo · model card</title>
+  <!-- Template: blender_prop.py with the render option fills the double-brace fields with values
+       measured after export. Edit the labels by hand in Figma if you use it without the script. -->
+  <rect width="1120" height="690" rx="28" fill="#121720"/>
+  <rect x="36" y="34" width="1048" height="622" rx="18" fill="none" stroke="#313B4B"/>
+  <text x="64" y="84" font-size="16" font-weight="700" letter-spacing="3" fill="#A2EE79">GELO / ASSET LIBRARY</text>
+  <text x="64" y="144" font-size="49" font-weight="700" fill="#F2F5FB">{{NAME}}</text>
+  <text x="66" y="181" font-size="18" fill="#B5C0D1">{{STYLE}}</text>
+  <rect x="921" y="86" width="133" height="38" rx="19" fill="#253825"/>
+  <text x="987" y="111" text-anchor="middle" font-size="14" font-weight="700" fill="#B9F39C">{{STATUS}}</text>
+  <rect x="64" y="218" width="640" height="383" rx="14" fill="#1B2532"/>
+  <rect x="81" y="235" width="606" height="349" rx="10" fill="none" stroke="#526072" stroke-dasharray="6 7"/>
+  <g id="render-placeholder">
+    <text x="384" y="405" text-anchor="middle" font-size="24" fill="#E0E7F2">Blender render</text>
+    <text x="384" y="437" text-anchor="middle" font-size="16" fill="#A9B6C7">3/4 view · transparent background</text>
+  </g>
+  <!--{{RENDER}}-->
+  <text x="744" y="248" font-size="15" font-weight="700" letter-spacing="2" fill="#A2EE79">SPECS</text>
+  <text x="744" y="284" font-size="15" fill="#A9B6C7">Version</text>
+  <text x="744" y="310" font-size="21" font-weight="700" fill="#F2F5FB">{{VERSION}}</text>
+  <text x="744" y="344" font-size="15" fill="#A9B6C7">Size (measured after export)</text>
+  <text x="744" y="370" font-size="21" font-weight="700" fill="#F2F5FB">{{SIZE}}</text>
+  <text x="744" y="404" font-size="15" fill="#A9B6C7">Geometry (measured in the GLB)</text>
+  <text x="744" y="430" font-size="21" font-weight="700" fill="#F2F5FB">{{TRIS}}</text>
+  <text x="744" y="464" font-size="15" fill="#A9B6C7">Textures / materials</text>
+  <text x="744" y="490" font-size="19" font-weight="700" fill="#F2F5FB">{{MATERIALS}}</text>
+  <text x="744" y="544" font-size="15" fill="#A9B6C7">Palette</text>
+  <!--{{SWATCHES}}-->
+  <text x="65" y="632" font-size="15" fill="#B5C0D1">{{FILES}} · model: Blender · textures: PhotoCraft · card: Figma</text>
+</svg>
