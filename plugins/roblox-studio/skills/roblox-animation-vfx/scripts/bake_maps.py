@@ -18,7 +18,7 @@ Writes to out/: <Name>_Color.png (color without light, 24-bit; only when the den
 <Name>_Normal.png (tangent space, OpenGL, as Roblox wants it) and, for files, <Name>.fbx with the maps on
 it. Objects of the open scene only get a new material with the maps; the .blend isn't saved.
 An existing UV map is kept unless --new-uv; a mesh without one is unwrapped. Exit code 1 when the
-models don't line up or most of the light one has nothing to copy from.
+models don't line up, have an unapplied scale, or most of the light one has nothing to copy from.
 --dry-run measures the fit and writes nothing.
 
 Adapted from bake_ai_mesh.py, MIT License, Copyright (c) 2026 CodePawl: see references/third-party.md.
@@ -60,13 +60,15 @@ def measure(high, low):
     depsgraph = bpy.context.evaluated_depsgraph_get()
     to_high = high.matrix_world.inverted() @ low.matrix_world
     turn = to_high.to_3x3().inverted().transposed()
-    scale = high.matrix_world.to_scale().x
     tree = BVHTree.FromObject(high, depsgraph)
+    for obj in (high, low):
+        if any(abs(s - 1) > 1e-4 for s in obj.matrix_world.to_scale()):
+            raise BakeError(f"{obj.name} has an unapplied scale: apply it first (Ctrl+A > Scale), it throws the bake's distances off")
     size = max(high.dimensions)
     if size <= 0:
         raise BakeError(f"{high.name} has no size")
-    near = [tree.find_nearest(to_high @ v.co)[3] * scale for v in low.data.vertices]
-    near += [tree.find_nearest(to_high @ p.center)[3] * scale for p in low.data.polygons]
+    near = [tree.find_nearest(to_high @ v.co)[3] for v in low.data.vertices]
+    near += [tree.find_nearest(to_high @ p.center)[3] for p in low.data.polygons]
     # Rays leave along the light mesh's normal, which can be much longer than the way to the nearest
     # point. Out and in are measured apart: one shared distance would start rays above lips and
     # overhangs and bake their undersides.
@@ -76,20 +78,19 @@ def measure(high, low):
         origin = to_high @ polygon.center
         hits = []
         for way, found in ((normal, outward), (-normal, inward)):
-            distance = tree.ray_cast(origin - way * 1e-5, way, size / scale * 0.25)[3]
+            distance = tree.ray_cast(origin - way * 1e-5, way, size * 0.25)[3]
             if distance is not None:
-                hits.append((distance * scale, found))
+                hits.append((distance, found))
         if hits:
             distance, found = min(hits, key=lambda hit: hit[0])
             found.append(distance)
     # A large flat polygon says nothing about the bumps between its corners: measure from the dense side too.
     light = BVHTree.FromObject(low, depsgraph)
     to_low = low.matrix_world.inverted() @ high.matrix_world
-    low_scale = low.matrix_world.to_scale().x
     for vertex in high.data.vertices[:: max(1, len(high.data.vertices) // 20000)]:
         point = to_low @ vertex.co
         nearest, normal, _, distance = light.find_nearest(point)
-        (outward if (point - nearest).dot(normal) > 0 else inward).append(distance * low_scale)
+        (outward if (point - nearest).dot(normal) > 0 else inward).append(distance)
     floor = size * 0.0025
     extrusion = min(max(float(numpy.percentile(outward, 99)) * 1.25, floor), size * 0.1)
     reach = extrusion + min(max(float(numpy.percentile(inward, 99)) * 1.25, floor), size * 0.25)
@@ -256,7 +257,6 @@ def save_image(name, rgb, path, is_color):
 def wear(low, name, color, normal):
     """One material with the maps on it: the FBX export embeds them."""
     material = bpy.data.materials.new(name)
-    material.name = name  # takes the name over from an older material
     material.use_nodes = True
     tree = material.node_tree
     shader = next(n for n in tree.nodes if n.type == "BSDF_PRINCIPLED")
@@ -323,10 +323,12 @@ def bake(high, low, out, name=None, size=1024, new_uv=False, dry_run=False):
         inside_out = float((normal[hit][:, 2] < 0.5).mean()) if hit.any() else 0.0
         if coverage < 0.8:
             raise BakeError(f"only {coverage:.0%} of the light mesh found the dense one: parts are missing or too far away")
+        if inside_out > 0.5:
+            raise BakeError(f"{low.name}'s normals are flipped: it is inside out (Mesh > Normals > Recalculate Outside)")
         if coverage < 0.98:
             notes.append(f"{1 - coverage:.1%} of the texels found nothing on the dense mesh and copy their neighbours")
         if inside_out > 0.01:
-            notes.append(f"{inside_out:.1%} of the normals point into the model: the light mesh misses a fold there, or its normals are flipped")
+            notes.append(f"{inside_out:.1%} of the normals point into the model: the light mesh misses a fold there, or some of its faces are flipped")
         if uv_area(low) > island.mean() * 1.25:
             notes.append("UV islands overlap, so parts share texels and the last one baked wins (--new-uv unwraps without overlaps)")
         color = None

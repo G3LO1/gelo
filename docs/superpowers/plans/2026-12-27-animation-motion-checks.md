@@ -1,5 +1,7 @@
 # Animation Motion Checks Implementation Plan
 
+> Status: carried out on 27 December 2026 (all 9 tasks). Found on the way and fixed: `model_batch.py` tore flat-shaded GLB files apart when decimating (vertices split at hard edges are now joined first).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** `anim_accept.py` catches clips that move wrong (elbows and knees bent backwards, one-frame twitches, limbs spinning the long way, loops that stall), and the repo no longer refers to the YouTube channel behind the last rollout.

@@ -60,7 +60,7 @@ from mathutils import Matrix, Vector  # noqa: E402
 
 MANIFEST = None  # set when pasting into a Blender MCP code tool
 DRY_RUN = False
-VERSION = 1  # bump when processing changes, so every model is redone once
+VERSION = 2  # bump when processing changes, so every model is redone once
 
 AXES = {
     "+X": Vector((1, 0, 0)),
@@ -248,6 +248,21 @@ def orientation(up, front):
     return (target @ source.transposed()).to_4x4()
 
 
+def weld(obj):
+    """Joins vertices in the same spot. GLB and FBX files split them at every hard edge and UV seam;
+    decimating that tears the surface apart, and every seam counts as a hole."""
+    low, high = bounds(obj)
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    before = len(bm.verts)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=max(high - low) * 1e-5)
+    joined = before - len(bm.verts)
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+    return joined
+
+
 def fill_holes(obj):
     bm = bmesh.new()
     bm.from_mesh(obj.data)
@@ -289,6 +304,9 @@ def prepare(model, notes):
     import_source(model["sourcePath"])
     obj = collect_mesh(model["name"], model.get("keep"), notes)
     tris_in = triangles(obj)
+    joined = weld(obj)
+    if joined:
+        notes.append(f"joined {joined} split vertices")
     low, high = bounds(obj)
     size_in = high - low
 

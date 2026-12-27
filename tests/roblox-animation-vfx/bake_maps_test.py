@@ -160,6 +160,21 @@ ok([os.path.basename(f) for f in result["files"]] == ["Slab_Color.png", "Slab_No
 ok({o.name for o in bpy.context.scene.objects} == {"Dense", "Slab"} and [m.name for m in bpy.data.objects["Dense"].data.materials] == ["RedMetal", "Blue"], "the dense object and its materials are untouched")
 ok([m.name for m in bpy.data.objects["Slab"].data.materials] == ["Slab"], "the light object wears the baked material")
 
+bpy.data.objects["Slab"].data.flip_normals()
+try:
+    run("Dense", "Slab", os.path.join(work, "flipped"), size=128)
+    ok(False, "flipped normals")
+except BakeError as error:
+    ok("flipped" in str(error) and [m.name for m in bpy.data.objects["Slab"].data.materials] == ["Slab"], f"flipped normals are refused, the old material stays: {error}")
+bpy.data.objects["Slab"].scale = (2, 2, 2)
+bpy.data.objects["Dense"].scale = (2, 2, 2)
+bpy.context.view_layer.update()
+try:
+    run("Dense", "Slab", os.path.join(work, "scaled"), size=128)
+    ok(False, "unapplied scale")
+except BakeError as error:
+    ok("apply" in str(error), f"unapplied scale is refused: {error}")
+
 print("command line")
 cli = subprocess.run([sys.executable, bake_path, dense, light, "--out", os.path.join(work, "cli"), "--name", "Slab", "--size", "64"], capture_output=True, text=True)
 ok(cli.returncode == 0 and os.path.exists(os.path.join(work, "cli", "Slab_Normal.png")), f"exit {cli.returncode} {cli.stderr[-300:]}")
