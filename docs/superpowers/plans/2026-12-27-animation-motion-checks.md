@@ -13,9 +13,9 @@
 ## Decisions
 
 - All seven features of the last rollout stay: it is our own code, covered by tests. Only the log that names the channel and its videos goes. Its "still to do in Studio" lists move to a neutral checklist, because nothing else records them.
-- No file, code or wording is taken from the external skills repo reviewed on 2026-12-27, including its MIT parts. No third-party notice is needed.
+- The useful parts of the external skills repo reviewed on 2026-12-27 are taken over, improved and fitted to Roblox. Parts under MIT (Keyframe Coach by Guilherme Mateus; CodePawl's 3d-generalist skills) are adapted, with their notices in `references/third-party.md`, which travels with the skill and the LLM pack. Parts without a licence are not copied: the checks they inspired (joints, twitches) are our own code with our own measured thresholds.
 - Git history is not rewritten: commit `e061754` names the channel in its message, and rewriting `main` would break 9 open pull requests.
-- Not in this plan: the anime character skill (dropped, its only source was that channel) and baking detail onto light models (needs its own plan once PR 13, `roblox-model-generator`, is merged or closed).
+- Characters: a reference built on the MIT parts, not a separate skill.
 
 ## Measured on the test rigs (2026-12-27)
 
@@ -291,7 +291,7 @@ ok(not has(run(manifest_with(os.path.join(tmp, "idle.json"), Walk={"speed": 0}))
 - Regenerate: `llm/dist`
 
 - [ ] **Step 1: Extend `animation.md` section 9** with a table: message, usual cause, fix. Rows: bends backwards (fix the hips, chest or IK pole first, not the reported joint), folds past 155, flicks, snaps (may be intended), turns the long way, stops at the loop point. Add the new settings with their defaults, and one line saying that shoulders, wrists and ankles are not checked.
-- [ ] **Step 2: Add section 10 "Timing in frames (30 FPS)".** Walk cycle 24 to 36 frames, run 16 to 22, idle loop 60 to 120. Player light attack: startup 2 to 5, active 2 to 4, recovery 8 to 15. Heavy startup 8 to 15; NPC telegraph 10 to 30. State the reason: a player's wind-up is input lag, an enemy's wind-up is the warning. Say these are starting points to playtest. Leave out animation principles: open PR 4 adds them in `references/craft.md`.
+- [ ] **Step 2: Add section 10 "Timing in frames (30 FPS)".** Walk cycle 24 to 36 frames, run 16 to 22, idle loop 60 to 120. Player light attack: startup 2 to 5, active 2 to 4, recovery 8 to 15. Heavy startup 8 to 15; NPC telegraph 10 to 30. State the reason: a player's wind-up is input lag, an enemy's wind-up is the warning. Say these are starting points to playtest. Add the style dials (realistic, cartoon, blocky, anime), adapted from Keyframe Coach. Leave general principles out: open PR 4 adds them in `references/craft.md`.
 - [ ] **Step 3: Add section 11 "Creatures with more than two legs".** One gait table (foot order as fractions of a cycle, feet on the ground): four-legged walk (left hind 0, left fore 0.25, right hind 0.5, right fore 0.75; 2 to 3 down), trot (diagonal pairs, 0 and 0.5), six-legged tripod (two groups of 3), eight-legged (two groups of 4). Then the Roblox side: custom rig with `AnimationController`, animate one leg and copy it with an offset, and `anim_accept.py` doesn't check these rigs. Find and open one independent source per gait, and link it. Drop any row without a source.
 - [ ] **Step 4: Update the one-line lists of what `anim_accept.py` checks** in `blender.md`, `SKILL.md` (Build and Check), both READMEs, the CI step name and the docstrings. Update the Contents list in `animation.md`.
 - [ ] **Step 5: Regenerate and verify everything:**
@@ -307,6 +307,28 @@ git grep -niE "y[o]rus|youtube\.com|youtu\.be"
 Expected: every suite ends with 0 failed, both validations pass, the search prints nothing.
 
 - [ ] **Step 6: Commit** `Document the motion checks, frame timing and creature gaits`
+
+### Task 7: Bake a dense model's detail onto its light version
+
+**Files:** `scripts/bake_maps.py` (adapted from `bake_ai_mesh.py`, CodePawl, MIT), `references/blender.md` section 11, `references/third-party.md`, test `bake_maps_test.py`, `run.sh`, CI.
+
+**Interfaces:** `bake_maps.run(high, low, out, size=1024, dry_run=False) -> dict` with `gap`, `rayDistance`, `coverage`, `insideOut`, `files`. Writes `<Name>_Color.png` and `<Name>_Normal.png` for a SurfaceAppearance, and `<Name>.fbx`.
+
+Improvements over the source: Roblox texture limit and OpenGL normals, CPU rendering, no invented roughness, fails when the light model doesn't overlap the dense one, keeps an existing UV map, reads the formats `model_batch.py` reads.
+
+- [ ] Tests on a generated dense relief and its flat version: the normal map carries the relief, colour is kept, files are 1024 px, a shifted light model fails, `--dry-run` writes nothing.
+- [ ] Implement, document, commit.
+
+### Task 8: Skin weights and a bend test in `blender_check.py`
+
+**Files:** `scripts/blender_check.py` (adapted from `blender_asset_gates.py` `rig`, CodePawl, MIT), `blender_test.py`.
+
+- [ ] Tests: vertices without weights and with more than 4 influences are errors; weights that don't add up to 1 warn; a vertex that follows a far bone is reported by the bend test; a clean rig has no new lines; the pose is restored.
+- [ ] Implement, document, commit.
+
+### Task 9: `references/characters.md`
+
+- [ ] Stylized low-poly character route for Roblox (parts, joints, face, hair, paint, matte look, budgets, import), from CodePawl's `model-characters` with Roblox names, limits and checks. Commit.
 
 ## After the plan
 
