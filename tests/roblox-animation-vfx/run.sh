@@ -45,6 +45,7 @@ python3 $SKILL/scripts/anim_manifest.py $EX --allow-todo -o $TMP/ExampleAnimatio
 	&& ok "example manifest: R15 + R6 specs, 4 todo ids (R15 and R6), specsFor()" || { bad "example manifest:"; cat $TMP/ex.txt; }
 python3 $SKILL/scripts/anim_manifest.py $HERE/bad_accept.json > $TMP/bad.txt; [ $? -eq 1 ] && ok "bad accept manifest exits 1" || bad "bad accept exit code"
 expect "manifest: accept.slideTolerance must be a number >= 0" "negative tolerance"
+expect "manifest: accept.jointTolerance must be a number >= 0" "negative joint tolerance"
 expect "manifest: accept.grounded is not a known setting" "per-animation key at manifest level"
 expect "Walk: no R6 asset id yet \(idR6" "missing idR6 when the game ships R6"
 expect "Walk: locomotion without 'accept'" "locomotion not covered by acceptance"

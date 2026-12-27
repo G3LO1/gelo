@@ -186,10 +186,10 @@ def solve_knee(hip, ankle, l1=1.0, l2=0.7):
     return best
 
 
-def walk_r15(rig, root_offset=lambda f: Vector(), pop_last=False):
+def walk_r15(rig, root_offset=lambda f: Vector(), pop_last=False, cycle=None):
     action = new_action(rig, "Walk")
     for frame in range(1, 26):
-        c = (frame - 1) % 24
+        c = cycle(frame) if cycle else (frame - 1) % 24
         pose(rig, "HumanoidRootNode", head=(0, 0, 1.85))
         for side, x, phase in (("Left", 0.5, c), ("Right", -0.5, (c + 12) % 24)):
             y, z = foot_target(phase)
@@ -240,7 +240,7 @@ def chop(rig, arm, name, last=21, hit=12, end_swing=16):
     return action
 
 
-def build(r6=True, float_by=0.0, root_travel=False, pop=False, blade=(0, -1, 0), grip_slip=False, hit_marker=True, r6_short=False):
+def build(r6=True, float_by=0.0, root_travel=False, pop=False, blade=(0, -1, 0), grip_slip=False, hit_marker=True, r6_short=False, walk_phase=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.fps, scene.render.fps_base = 30, 1
@@ -248,7 +248,7 @@ def build(r6=True, float_by=0.0, root_travel=False, pop=False, blade=(0, -1, 0),
     r15 = make_rig("R15", R15, (0, 0, 0))
     katana = make_prop("Katana", r15, "RightHand", (-1.5, 0, 1.9), blade)
     offset = lambda f: Vector((0, 2.0 * (f - 1) / 24 if root_travel else 0, float_by))
-    walk_r15(r15, offset, pop)
+    walk_r15(r15, offset, pop, walk_phase)
     action = chop(r15, "RightUpperArm", "Chop")
     if not hit_marker:
         action.pose_markers.remove(action.pose_markers["Hit"])
@@ -319,6 +319,122 @@ ok("LeftUpperLeg" in clip or "RightUpperLeg" in clip, f"clipping names the parts
 build(r6_short=True)
 report = run(example)
 ok(has(report, "WARN", "Chop [R15 vs R6]: marker Hit: R15 frame 12, R6 frame 14"), "R6 marker frame drift reported", report)
+
+print("clips don't affect each other or the open scene")
+build(float_by=0.3)
+report = run(manifest_with(os.path.join(tmp, "grounded.json"), Chop={"grounded": True}))
+ok(has(report, "PASS", "Chop [R15]: feet: a foot on the floor on every frame"), "a floating Walk doesn't leak into Chop", report)
+build()
+rig = bpy.data.objects["R15"]
+rig.animation_data.action = bpy.data.actions["Walk"]
+bpy.context.scene.frame_set(7)
+rig.pose.bones["Head"].matrix_basis = Matrix.Rotation(0.5, 4, "Z")  # unkeyed: only in the open scene
+update()
+before = {b.name: b.matrix_basis.copy() for b in rig.pose.bones}
+run(example)
+same = all(b.matrix_basis.to_quaternion().rotation_difference(before[b.name].to_quaternion()).angle < 1e-3 for b in rig.pose.bones)
+ok(rig.animation_data.action.name == "Walk" and bpy.context.scene.frame_current == 7 and same, "action, frame and unkeyed pose are restored")
+
+
+def key_bone(bone, turns, axis="X", clip="Chop"):
+    """Keys `bone` of the R15 rig in `clip`: {frame: degrees}."""
+    rig = bpy.data.objects["R15"]
+    namespace["assign"](rig, bpy.data.actions[clip])
+    for frame, degrees in turns.items():
+        rig.pose.bones[bone].matrix_basis = Matrix.Rotation(math.radians(degrees), 4, axis)
+        update()
+        key(rig, [bone], frame)
+    return rig
+
+
+print("joints")
+every = range(1, 22)
+build()
+key_bone("LeftLowerArm", {f: 60 for f in every})
+report = run(example)
+ok(has(report, "FAIL", "Chop [R15]: LeftLowerArm bends backwards on frames 1-21 (up to 60 deg past straight)"), "elbow bent backwards", report)
+report = run(manifest_with(os.path.join(tmp, "loose.json"), Chop={"jointTolerance": 90}))
+ok(not has(report, "FAIL", "bends backwards"), "jointTolerance per clip", report)
+build()
+key_bone("LeftLowerArm", {f: -60 for f in every})
+report = run(example)
+ok(has(report, "PASS", "Chop [R15]: elbows and knees bend the right way"), "the same elbow bent forwards passes", report)
+build()
+key_bone("RightLowerLeg", {f: -60 for f in every})
+report = run(example)
+ok(has(report, "FAIL", "Chop [R15]: RightLowerLeg bends backwards"), "knee bent forwards", report)
+build()
+key_bone("LeftLowerArm", {f: -165 for f in every})
+report = run(example)
+ok(has(report, "WARN", "Chop [R15]: LeftLowerArm folds past 155 deg on frames 1-21"), "elbow folded too far warns", report)
+bpy.ops.wm.read_factory_settings(use_empty=True)
+T_ARMS = {"LeftUpperArm": ((1.0, 0, 3.6), (1.8, 0, 3.6)), "LeftLowerArm": ((1.8, 0, 3.6), (2.5, 0, 3.6)), "LeftHand": ((2.5, 0, 3.6), (2.9, 0, 3.6))}
+rig = make_rig("R15", [(n, *T_ARMS.get(n, (h, t)), p) for n, h, t, p in R15], (0, 0, 0))
+pose(rig, "LeftLowerArm", (0, -1, 0))  # forearm to the front
+ok(80 < namespace["hinge_bends"](rig)["LeftLowerArm"] < 100, "T-pose rest: forearm to the front is a natural bend")
+
+print("twitches")
+build()
+key_bone("LeftUpperArm", {1: 0, 9: 0, 10: 40, 11: 0, 21: 0}, "Z")
+report = run(example)
+ok(has(report, "FAIL", "Chop [R15]: LeftUpperArm flicks out and back at frame 10 (40 deg)"), "one-frame flick", report)
+build()
+key_bone("LeftUpperArm", {1: 0, 9: 0, 10: 80, 21: 80}, "Z")
+report = run(example)
+ok(has(report, "WARN", "Chop [R15]: LeftUpperArm snaps 80 deg between frames 9 and 10") and report.count("FAIL") == 0, "one-frame snap only warns", report)
+build()
+key_bone("LeftUpperArm", {1: 0, 9: 0, 10: 30, 11: 60, 12: 90, 21: 90}, "Z")
+report = run(example)
+ok(report.count("FAIL") == 0 and report.count("WARN") == 0, "a strike of 90 deg in 3 frames is fine", report)
+build()
+key_bone("LeftUpperArm", {1: 40, 2: 0, 24: 0, 25: 40}, "Z", "Walk")
+report = run(example)
+ok(has(report, "FAIL", "Walk [R15]: LeftUpperArm flicks out and back at frame 1 (40 deg)"), "a flick across the loop point", report)
+
+
+def signed_keys(frames):
+    """Chop with the left arm turning 20 deg; every second key has the opposite quaternion sign."""
+    build()
+    rig = bpy.data.objects["R15"]
+    namespace["assign"](rig, bpy.data.actions["Chop"])
+    bone = rig.pose.bones["LeftUpperArm"]
+    for i, frame in enumerate(frames):
+        turn = Matrix.Rotation(math.radians(20 * (frame - 1) / 20), 4, "X").to_quaternion()
+        bone.rotation_quaternion = -turn if i % 2 else turn
+        bone.keyframe_insert("rotation_quaternion", frame=frame)
+
+
+signed_keys([1, 21])
+report = run(example)
+ok(has(report, "FAIL", "Chop [R15]: LeftUpperArm turns the long way between keys 1 and 21") and not has(report, "FAIL", "flicks"), "opposite quaternion signs on sparse keys", report)
+signed_keys(range(1, 22))
+report = run(example)
+ok(report.count("FAIL") == 0, "the same signs on every frame are harmless", report)
+
+print("loop point")
+
+
+def eased(frame):
+    u = (frame - 1) / 24
+    return (u * u * (3 - 2 * u) * 24 + 3) % 24
+
+
+stall = "stops at the loop point"
+build(walk_phase=eased)
+report = run(example)
+ok(has(report, "WARN", f"Walk [R15]: the whole body {stall}"), "walk eased in and out warns", report)
+report = run(manifest_with(os.path.join(tmp, "idle.json"), Walk={"speed": 0}))
+ok(not has(report, "WARN", stall), "a loop on the spot may rest at its ends", report)
+build(walk_phase=lambda frame: (frame - 1 + 3) % 24)
+report = run(example)
+ok(not has(report, "WARN", stall), "the same walk at constant speed doesn't", report)
+
+print("settings")
+manifest_tool = {"__name__": "anim_manifest"}
+manifest_path = os.path.join(os.path.dirname(accept_path), "anim_manifest.py")
+exec(compile(open(manifest_path).read(), manifest_path, "exec"), manifest_tool)
+ok(set(namespace["DEFAULTS"]) == manifest_tool["TOLERANCES"], "anim_manifest.py accepts every tolerance anim_accept.py has")
+ok({"jointTolerance", "flickAngle", "snapAngle"} <= manifest_tool["TOLERANCES"], "the new tolerances are known")
 
 print("command line (fresh interpreter, like `blender -b scene.blend --python anim_accept.py -- animations.json`)")
 cli = subprocess.run([sys.executable, accept_path, example, blend, "--json", os.path.join(tmp, "accept.json")], capture_output=True, text=True)

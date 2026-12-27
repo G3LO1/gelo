@@ -27,7 +27,7 @@ What the automated tests can't cover: looks, playtests, uploads with the owner a
   `ModelSpecs.apply(meshPart)`: the part should be the listed size and the `Grip` Attachment should
   sit on the handle; this confirms the Blender -> Roblox axis mapping (`to_roblox`: -x, z, y).
 - [ ] Hold it with a RigidConstraint from `RightGripAttachment` to `Grip` on an R15 character.
-- [ ] Look at the icons in the item cards (point 2) at phone size.
+- [ ] Look at the icons in the item cards at phone size.
 
 ## Retargeted animations
 

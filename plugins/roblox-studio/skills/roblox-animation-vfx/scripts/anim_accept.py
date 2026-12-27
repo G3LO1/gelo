@@ -7,7 +7,11 @@ anim_manifest.py validates. One repeatable pass per animation and rig, frame by 
   root     HumanoidRootNode/Part stays in place (Roblox avatar animations play in place)
   grip     the hand stays on the prop's grip point (props that fly out of the hand)
   clip     the prop doesn't go through the body (every frame, every body part but the holding hand)
-  loop     looped clips end on the pose they start with (no pop when they wrap)
+  joints   elbows and knees don't bend backwards or fold past what a limb can (R15)
+  twitch   no bone flicks out and back within a frame, jumps in one frame, or turns the long way
+           round because two keys have quaternions of opposite sign
+  loop     looped clips end on the pose they start with (no pop when they wrap), and clips that move
+           the character don't slow to a stop at the loop point
   markers  every marker the manifest lists is on the action, with its time for re-adding after import
   R6       when the project ships R15 and R6 ("rigs": ["R15", "R6"]), the R6 version (action
            "<Name>_R6") passes the same checks and matches the R15 one in length and marker frames
@@ -16,12 +20,14 @@ Run it on a .blend that holds the rigs and actions (actions named like the manif
   blender -b scene.blend --python anim_accept.py -- animations.json [--only Walk,Chop] [--json report.json]
   python anim_accept.py animations.json scene.blend [...]     (a Python with the `bpy` module)
   Blender MCP code tool: set MANIFEST below and send the file (it checks the open scene).
-Exit code 1 when any check fails. It never changes or saves the .blend.
+Exit code 1 when any check fails. It never saves the .blend, and puts the rigs' action, pose and the
+current frame back when it is done.
 
 animations.json additions (all optional; anim_manifest.py validates them):
   "rigs": ["R15", "R6"]                       project ships both rigs (R6 ids go in "idR6")
   "accept": { "floorTolerance": 0.1, "slideTolerance": 1.5, "rootTravel": 0.05, "gripGap": 0.15,
-              "loopTolerance": 3 }            defaults for every animation (studs, studs/s, degrees)
+              "loopTolerance": 3, "jointTolerance": 10, "flickAngle": 25, "snapAngle": 60 }
+                                              defaults for every animation (studs, studs/s, degrees)
   per animation "accept": {
     "grounded": true,                         at least one foot on the floor on every frame
     "speed": 16,                              studs/s the game moves the character while it plays
@@ -37,21 +43,28 @@ skinned). The floor is where the feet are in the rest pose.
 import json
 import math
 import os
+import re
+import statistics
 import sys
 
 import bpy  # first: with the bpy module from PyPI, mathutils only exists after it
 
-from mathutils import Vector  # noqa: E402
+from mathutils import Matrix  # noqa: E402
 from mathutils.bvhtree import BVHTree  # noqa: E402
 
 MANIFEST = None  # set when pasting into a Blender MCP code tool
 
-DEFAULTS = {"floorTolerance": 0.1, "slideTolerance": 1.5, "rootTravel": 0.05, "gripGap": 0.15, "loopTolerance": 3.0}
+DEFAULTS = {"floorTolerance": 0.1, "slideTolerance": 1.5, "rootTravel": 0.05, "gripGap": 0.15, "loopTolerance": 3.0,
+            "jointTolerance": 10.0, "flickAngle": 25.0, "snapAngle": 60.0}
 ROOTS = ("HumanoidRootNode", "HumanoidRootPart")
 RIG_PARTS = {
     "R15": {"feet": ("LeftFoot", "RightFoot"), "hands": ("LeftHand", "RightHand"), "arms": {"LeftHand": "LeftLowerArm", "RightHand": "RightLowerArm"}},
     "R6": {"feet": ("Left Leg", "Right Leg"), "hands": ("Left Arm", "Right Arm"), "arms": {}},
 }
+# hinge joints: lower bone, upper bone, which way it folds (+1 to the character's front, -1 to the back)
+HINGES = [(f"{side}Lower{limb}", f"{side}Upper{limb}", way) for limb, way in (("Arm", 1), ("Leg", -1)) for side in ("Left", "Right")]
+FOLD_LIMIT = 155  # degrees; a forearm or shin meets the upper arm or thigh before that
+STALL_RATIO = 0.25  # of the clip's median body speed: clean walks stay above 0.6 at the loop point, eased ones drop to 0.1
 R6_BONES = {"Torso", "Head", "Left Arm", "Right Arm", "Left Leg", "Right Leg"}
 # R15 hand names map to R6 limbs, so one manifest works for both rigs
 R6_NAME = {"RightHand": "Right Arm", "LeftHand": "Left Arm", "RightFoot": "Right Leg", "LeftFoot": "Left Leg"}
@@ -153,6 +166,9 @@ def find_action(name):
 
 
 def assign(armature, action):
+    # bones the action doesn't key would keep the pose of the clip checked before it
+    for pose in armature.pose.bones:
+        pose.matrix_basis = Matrix.Identity(4)
     data = armature.animation_data or armature.animation_data_create()
     data.action = action
     if hasattr(data, "action_slot") and data.action_slot is None and getattr(action, "slots", None):
@@ -164,6 +180,136 @@ def pose_angles(armature):
     for pose in armature.pose.bones:
         out[pose.name] = (pose.matrix_basis.to_quaternion(), pose.matrix_basis.to_translation())
     return out
+
+
+def hinge_bends(armature):
+    """Degrees each elbow and knee is bent on the current frame: {lower bone: angle}, positive the
+    natural way, negative backwards. Measured against the rest pose's own front, so the rig may face
+    any way and rest in an I, A or T pose. Joints bent mostly sideways have no clear answer: left out."""
+    rest = armature.data.bones
+    if any(name not in rest for name in ("LeftUpperLeg", "RightUpperLeg", "LowerTorso", "Head")):
+        return {}
+    left = rest["LeftUpperLeg"].head_local - rest["RightUpperLeg"].head_local
+    up = rest["Head"].head_local - rest["LowerTorso"].head_local
+    front = left.cross(up).normalized()
+    bends = {}
+    for lower, upper, way in HINGES:
+        if lower not in rest or upper not in rest:
+            continue
+        upper_pose, lower_pose = armature.pose.bones[upper], armature.pose.bones[lower]
+        turn = upper_pose.matrix.to_3x3() @ rest[upper].matrix_local.to_3x3().inverted()
+        limb = turn.inverted() @ (lower_pose.tail - lower_pose.head).normalized()
+        along = limb.dot((rest[upper].tail_local - rest[upper].head_local).normalized())
+        across = way * limb.dot(front)
+        if math.hypot(along, across) >= 0.5:
+            bends[lower] = math.degrees(math.atan2(across, along))
+    return bends
+
+
+def local_rotations(armature):
+    """Each bone's evaluated rotation relative to its parent (IK and constraints included)."""
+    return {
+        pose.name: ((pose.parent.matrix.inverted() @ pose.matrix) if pose.parent else pose.matrix).to_quaternion()
+        for pose in armature.pose.bones
+    }
+
+
+def turned(a, b):
+    """Degrees between two rotations, the short way (0-180)."""
+    return math.degrees(2 * math.acos(min(1.0, abs(a.dot(b)))))
+
+
+def action_curves(action, armature):
+    """F-curves in the old and the slotted (4.4+) API: the same lookup as blender_check.fcurves_of(),
+    repeated because this file is also pasted on its own into a Blender MCP code tool."""
+    legacy = getattr(action, "fcurves", None)
+    if legacy is not None and len(legacy) > 0:
+        return list(legacy)
+    slot = getattr(armature.animation_data, "action_slot", None)
+    curves = []
+    for layer in getattr(action, "layers", []):
+        for strip in layer.strips:
+            for used in [slot] if slot else list(action.slots):
+                bag = strip.channelbag(used) if hasattr(strip, "channelbag") else None
+                if bag is not None:
+                    curves.extend(bag.fcurves)
+    return curves
+
+
+def flipped_keys(action, armature):
+    """Neighbouring rotation keys with quaternions of opposite sign: the values between them pass
+    through a full turn. [(bone, frame, next frame)]. Keys on neighbouring frames are fine: Roblox
+    gets whole frames, and both signs are the same pose there."""
+    channels = {}
+    for curve in action_curves(action, armature):
+        match = re.fullmatch(r'pose\.bones\["(.+)"\]\.rotation_quaternion', curve.data_path)
+        if match:
+            channels.setdefault(match.group(1), {})[curve.array_index] = curve
+    found = []
+    for bone, parts in channels.items():
+        if len(parts) < 4:
+            continue
+        frames = sorted({point.co[0] for point in parts[0].keyframe_points})
+        keys = [[parts[i].evaluate(frame) for i in range(4)] for frame in frames]
+        for i in range(len(frames) - 1):
+            if frames[i + 1] - frames[i] > 1.5 and sum(a * b for a, b in zip(keys[i], keys[i + 1])) < 0:
+                found.append((bone, round(frames[i]), round(frames[i + 1])))
+    return found
+
+
+def check_joints(where, bends, frames, tolerance, report):
+    """bends: one hinge_bends() result per frame."""
+    fine = True
+    for lower, _, _ in HINGES:
+        angles = {frame: pose[lower] for frame, pose in zip(frames, bends) if lower in pose}
+        back = {frame: -angle for frame, angle in angles.items() if angle < -tolerance}
+        folded = [frame for frame, angle in angles.items() if angle > FOLD_LIMIT]
+        if back:
+            report.add("FAIL", where, f"{lower} bends backwards on frames {ranges(back)} (up to {max(back.values()):.0f} deg past straight): turn the hips, chest or the elbow/knee pole, not this joint alone")
+        if folded:
+            report.add("WARN", where, f"{lower} folds past {FOLD_LIMIT} deg on frames {ranges(folded)}")
+        fine = fine and not back and not folded
+    if fine:
+        report.add("PASS", where, "elbows and knees bend the right way")
+
+
+def check_twitches(where, rotations, frames, flips, looped, accept, report):
+    """rotations: one local_rotations() result per frame. flips: flipped_keys()."""
+    fine = not flips
+    for bone, a, b in flips:
+        report.add("FAIL", where, f"{bone} turns the long way between keys {a} and {b} (negate one key's quaternion)")
+    last = len(frames) - 1
+    for bone in rotations[0]:
+        poses = [pose[bone] for pose in rotations]
+        steps = [turned(a, b) for a, b in zip(poses, poses[1:])]
+        spinning = {i for name, a, b in flips if name == bone for i in range(last) if a <= frames[i] < b}
+        middles = [(i - 1, i, i + 1) for i in range(1, last)]
+        if looped and last > 1:
+            middles.append((last - 1, 0, 1))  # the last pose is the first one again
+        flicked = set()
+        for before, i, after in middles:
+            into, out = steps[before], steps[i]
+            if {before, i} & spinning or min(into, out) <= accept["flickAngle"]:
+                continue
+            if turned(poses[before], poses[after]) < min(into, out) / 2:
+                flicked |= {before, i}
+                fine = False
+                report.add("FAIL", where, f"{bone} flicks out and back at frame {frames[i]} ({max(into, out):.0f} deg)")
+        for i, step in enumerate(steps):
+            around = [steps[j] for j in (i - 1, i + 1) if 0 <= j < last]
+            if step > accept["snapAngle"] and i not in flicked | spinning and all(step > 4 * other for other in around):
+                fine = False
+                report.add("WARN", where, f"{bone} snaps {step:.0f} deg between frames {frames[i]} and {frames[i + 1]} (fine if meant; otherwise add a key between)")
+    if fine:
+        report.add("PASS", where, "no twitches or snaps")
+
+
+def stalls_at_loop(rotations):
+    """True when the whole body almost stops at both ends of the loop while it moves in between."""
+    speeds = [sum(turned(a[bone], b[bone]) for bone in a) for a, b in zip(rotations, rotations[1:])]
+    if len(speeds) < 4:
+        return False
+    return max(speeds[0], speeds[-1]) < STALL_RATIO * statistics.median(speeds)
 
 
 def markers_of(action, scene):
@@ -213,9 +359,13 @@ def check_clip(entry, settings, rig, armature, action, report):
     contact_frames = {foot: [] for foot in feet}
     heights, floating, sinking, grip_gaps, clipping, root_xy = {}, [], [], {}, {}, []
     foot_xy = {foot: {} for foot in feet}
+    bends, rotations = [], []
     for frame in frames:
         scene.frame_set(frame)
         depsgraph = bpy.context.evaluated_depsgraph_get()
+        rotations.append(local_rotations(armature))
+        if rig == "R15":
+            bends.append(hinge_bends(armature))
         down = []
         for foot, (end_name, rest_z) in feet.items():
             p = bone_point(armature, foot, end_name)
@@ -293,7 +443,13 @@ def check_clip(entry, settings, rig, armature, action, report):
             report.add("FAIL", where, f"{prop.name} goes through the body on {len(total)} frame(s): {detail} (worst: {worst})")
         else:
             report.add("PASS", where, f"{prop.name} stays out of the body on all {len(frames)} frames")
+    # joints and twitches
+    if any(bends):
+        check_joints(where, bends, frames, accept["jointTolerance"], report)
+    check_twitches(where, rotations, frames, flipped_keys(action, armature), entry.get("looped"), accept, report)
     # loop
+    if entry.get("looped") and speed > 0 and stalls_at_loop(rotations):
+        report.add("WARN", where, "the whole body stops at the loop point (first and last keys ease in and out; use linear or matching handles there)")
     if entry.get("looped"):
         scene.frame_set(start)
         first = pose_angles(armature)
@@ -345,7 +501,43 @@ def load_manifest(path):
     return manifest, rigs, settings
 
 
+def keep_scene(armatures):
+    """Remembers frame, actions and poses; returns a function that puts them back."""
+    scene = bpy.context.scene
+    frame = scene.frame_current
+    kept = []
+    for armature in armatures:
+        data = armature.animation_data
+        poses = {pose.name: pose.matrix_basis.copy() for pose in armature.pose.bones}
+        kept.append((armature, data is not None, data and data.action, getattr(data, "action_slot", None), poses))
+
+    def restore():
+        for armature, had_data, action, slot, _ in kept:
+            if not had_data:
+                armature.animation_data_clear()
+                continue
+            armature.animation_data.action = action
+            if slot is not None:
+                armature.animation_data.action_slot = slot
+        scene.frame_set(frame)
+        for armature, _, _, _, poses in kept:  # last: frame_set evaluates the action over the pose
+            for name, basis in poses.items():
+                armature.pose.bones[name].matrix_basis = basis
+        bpy.context.view_layer.update()
+
+    return restore
+
+
 def run(manifest_path, only=None):
+    """Checks every animation of the manifest in the open scene and leaves the scene as it was."""
+    restore = keep_scene(find_rigs().values())
+    try:
+        return check_all(manifest_path, only)
+    finally:
+        restore()
+
+
+def check_all(manifest_path, only=None):
     manifest, rigs, settings = load_manifest(manifest_path)
     report = Report()
     scene_rigs = find_rigs()

@@ -33,7 +33,7 @@ LOOPING = re.compile(r"^(idle|walk|run|sprint|climb|swim|crouch|carry|hold|loop)
 ACTIONS = re.compile(r"(attack|slash|swing|punch|kick|throw|shoot|fire|chop|stab|hit|block|parry|cast|emote|dance|wave|cheer|death|die|land|use|interact|pickup|equip)", re.I)
 TIMED = re.compile(r"(attack|slash|swing|punch|kick|throw|shoot|fire|chop|stab|cast|footstep|step)", re.I)
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-TOLERANCES = {"floorTolerance", "slideTolerance", "rootTravel", "gripGap", "loopTolerance"}
+TOLERANCES = {"floorTolerance", "slideTolerance", "rootTravel", "gripGap", "loopTolerance", "jointTolerance", "flickAngle", "snapAngle"}
 ACCEPT_KEYS = TOLERANCES | {"grounded", "speed", "rootMotion", "prop", "grips", "ignore"}
 
 
