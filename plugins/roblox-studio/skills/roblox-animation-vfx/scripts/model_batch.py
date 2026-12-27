@@ -36,8 +36,10 @@ Manifest (paths relative to the manifest):
   keep         object-name patterns to keep; other imported objects are dropped (extra parts).
   fillHoles    close open boundaries (holes you can see through in game).
   maxTriangles budget; meshes above it are decimated (Roblox's hard limit is 20,000 per mesh).
+  bake         texture size (64..4096): when the model is decimated, bake the detail and colors of
+               the dense original onto it (bake_maps.py) as one color and one normal map.
 
-Writes to out/: <name>.fbx, icons/<name>.png, models.json (results), ModelSpecs.luau (Size,
+Writes to out/: <name>.fbx, icons/<name>.png, textures/<name>_*.png (bake), models.json (results), ModelSpecs.luau (Size,
 PivotOffset and Attachments in Roblox axes, relative to the MeshPart's center, plus apply()), and
 model_batch_state.json.
 """
@@ -68,20 +70,21 @@ AXES = {
     "+Z": Vector((0, 0, 1)),
     "-Z": Vector((0, 0, -1)),
 }
-MODEL_KEYS = {"name", "source", "studs", "up", "front", "pivot", "points", "keep", "fillHoles", "maxTriangles", "icon"}
+MODEL_KEYS = {"name", "source", "studs", "up", "front", "pivot", "points", "keep", "fillHoles", "maxTriangles", "bake", "icon"}
 DEFAULTS = {"up": "+Z", "front": "-Y", "pivot": "bottom", "maxTriangles": 4000, "fillHoles": False}
 ICON = {"size": 256, "azimuth": 35, "elevation": 20, "fill": 0.85, "samples": 16, "background": None}
 
 
-def load_checker():
+def load_script(name, flag):
     here = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
-    path = os.path.join(here, "blender_check.py")
-    namespace = {"ROBLOX_CHECK_IMPORT": True, "__name__": "blender_check"}
+    path = os.path.join(here, f"{name}.py")
+    namespace = {flag: True, "__name__": name}
     exec(compile(open(path, encoding="utf-8").read(), path, "exec"), namespace)
     return namespace
 
 
-CHECK = load_checker()
+CHECK = load_script("blender_check", "ROBLOX_CHECK_IMPORT")
+BAKE = load_script("bake_maps", "BAKE_MAPS_IMPORT")
 
 
 class ManifestError(Exception):
@@ -136,6 +139,11 @@ def read_manifest(path):
         budget = model["maxTriangles"]
         if not (isinstance(budget, int) and 12 <= budget <= CHECK["MAX_TRIANGLES"]):
             raise ManifestError(f"{where}: maxTriangles must be 12..{CHECK['MAX_TRIANGLES']}")
+        if model.get("bake") is not None:
+            try:
+                BAKE["check_size"](model["bake"])
+            except BAKE["BakeError"] as error:
+                raise ManifestError(f"{where}: bake must be one of {', '.join(map(str, BAKE['SIZES']))}") from error
         models.append(model)
     out = os.path.normpath(os.path.join(base, manifest.get("out", "build/models")))
     return models, out
@@ -275,7 +283,8 @@ def to_roblox(v):
 
 
 def prepare(model, notes):
-    """Imports and fixes one model in the current (fresh) scene. Returns (object, result dict)."""
+    """Imports and fixes one model in the current (fresh) scene. Returns (object, the dense
+    original to bake from or None, result dict)."""
     reset_scene()
     import_source(model["sourcePath"])
     obj = collect_mesh(model["name"], model.get("keep"), notes)
@@ -301,6 +310,14 @@ def prepare(model, notes):
         filled = fill_holes(obj)
         if filled:
             notes.append(f"closed holes ({filled} open edges)")
+    dense = None
+    if model.get("bake") and tris_in > model["maxTriangles"]:
+        dense = obj.copy()
+        dense.data = obj.data.copy()
+        dense.name = f"{model['name']}Dense"
+        BAKE["use_material"](obj, None)  # the baked one replaces them
+    elif model.get("bake"):
+        notes.append("bake: already under its budget, keeps its own materials")
     tris = decimate(obj, model["maxTriangles"]) if tris_in > model["maxTriangles"] else triangles(obj)
     if tris < tris_in:
         notes.append(f"decimated {tris_in} -> {tris} triangles")
@@ -319,7 +336,8 @@ def prepare(model, notes):
         origin = center
     else:
         origin = points[pivot].copy()
-    obj.data.transform(Matrix.Translation(-origin))
+    for part in filter(None, (obj, dense)):
+        part.data.transform(Matrix.Translation(-origin))
     low, high = low - origin, high - origin
     center = (low + high) / 2
     size = high - low
@@ -335,7 +353,7 @@ def prepare(model, notes):
         "pivotOffset": to_roblox(-center),
         "attachments": {name: to_roblox(point - origin - center) for name, point in points.items()},
     }
-    return obj, result
+    return obj, dense, result
 
 
 def render_icon(obj, cfg, path):
@@ -499,18 +517,28 @@ def run(manifest_path, dry_run=False, only=None, force=False):
         key = model_key(model)
         previous = state["models"].get(name, {})
         outputs = [os.path.join(out, f"{name}.fbx"), os.path.join(out, "icons", f"{name}.png")]
-        if not force and previous.get("key") == key and previous.get("status") == "done" and all(os.path.exists(p) for p in outputs):
+        made = outputs + [os.path.join(out, p) for p in previous.get("outputs", [])]
+        if not force and previous.get("key") == key and previous.get("status") == "done" and all(os.path.exists(p) for p in made):
             summary["skipped"] += 1
             print(f"  skip  {name}: unchanged since {previous.get('time', '?')}")
             continue
         why = "new" if not previous else ("retry after failure" if previous.get("status") == "failed" else ("forced" if force and previous.get("key") == key else "changed"))
         notes = []
         try:
-            obj, result = prepare(model, notes)
+            obj, dense, result = prepare(model, notes)
             report, _ = CHECK["check"]("model")
             problems = [f"{level} {message}" for level, where, message in report.lines if level in ("ERROR", "WARN")]
             if report.count("ERROR"):
                 raise ValueError("blender_check: " + "; ".join(problems))
+            if dense:
+                bpy.context.scene.collection.objects.link(dense)
+                bpy.context.view_layer.update()
+                baked = BAKE["bake"](dense, obj, os.path.join(out, "textures"), name, model["bake"], new_uv=True, dry_run=dry_run)
+                bpy.data.objects.remove(dense, do_unlink=True)
+                notes += [f"bake: {note}" for note in baked["notes"]]
+                notes.append(f"{'would bake' if dry_run else 'baked'} the original's detail into {model['bake']} px maps")
+                outputs += baked["files"]
+                result["maps"] = [os.path.relpath(p, out).replace(os.sep, "/") for p in baked["files"]]
             result["warnings"] = problems
             line = (
                 f"{name}: {why}; {'x'.join(f'{v:g}' for v in result['sourceSize'])} -> "

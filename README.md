@@ -112,7 +112,7 @@ bash tests/roblox-security-perf-audit/run.sh   # every scanner rule vs fixtures,
 bash tests/roblox-launch-kit/run.sh            # store asset checker (+ shot vs thumbnail), scene specs, ShotDirector (lune)
 bash tests/roblox-map-builder/run.sh           # slice acceptance on built test slices (lune), walkthrough scene, variant comparisons
 bash tests/roblox-animation-vfx/run.sh         # Vfx presets vs Roblox's API database, AnimationSet, manifest validator, textures, SFX
-                                               # + blender_check.py, model_batch.py and anim_accept.py on real Blender when bpy is installed (BPY_PYTHON=...)
+                                               # + blender_check.py, model_batch.py, bake_maps.py and anim_accept.py on real Blender when bpy is installed (BPY_PYTHON=...)
 bash tests/install/run.sh                      # install.sh / install.ps1 (pwsh): folder, --global, --for, piped-in download
 python3 llm/build.py --check                   # LLM pack in llm/dist matches the skills
 ```

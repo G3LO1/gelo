@@ -79,7 +79,7 @@ From `PRODUCTION_PLAN.md` (mechanic -> asset matrix, art direction, avatar type)
 - Owner account (user or group): it must upload the animations and textures.
 
 ## 2. Plan
-Read `references/animation.md`, `references/vfx.md` and `references/sfx.md` (and `references/blender.md` when Blender is in play).
+Read `references/animation.md`, `references/vfx.md` and `references/sfx.md` (and `references/blender.md` when Blender is in play, `references/characters.md` when a character has to be modeled).
 1. **Moment table**: for every verb/event in the mechanic matrix, one row: animation (name, priority, loop, length, markers), VFX preset and size, SFX (name, the marker or event it plays on, max length, takes, status of each take and its id), camera/UI feedback, who plays it (local client, all clients via remote). Big moments get all channels; frequent ones stay small. The SFX columns are `sounds.json` (`references/sfx.md`, example `assets/examples/sounds.json`).
 2. **Animation manifest**: write `animations.json` (format in `scripts/anim_manifest.py`; ids 0 until uploaded). Priorities, looping and markers follow the table in the reference. Use an Animation Graph for locomotion blends and jump/fall/land chains when the team has someone to build it; plain tracks otherwise.
 3. **VFX list**: map moments to `Vfx.luau` presets; add or tune presets for the style (colors, sizes, textures, counts) in its `Vfx.Presets` table.
@@ -90,8 +90,9 @@ Read `references/animation.md`, `references/vfx.md` and `references/sfx.md` (and
 - Give the animator a brief per animation: purpose, length, key poses (anticipation -> action -> recovery), the marker frames, loop or not, priority, rig, and how it must look on a tall and a short avatar.
 - With Studio MCP tools: set up the rig (Avatar > Character), and for runtime IK create `IKControl`s (Type, EndEffector, Target, ChainRoot, Weight) with `execute_luau`; animation keyframes themselves are made by a person in the Animation Editor (or Capture), then published.
 - Sounds: generate the takes from the plan (API key from the environment, price shown first), `python3 scripts/sfx_manifest.py check sounds.json --animations animations.json --vfx src/shared/Vfx.luau` (empty takes, silence before the sound, hits that land after the marker, too long, clipping, loudness), `trim` to cut the silence and match loudness, a person listens and picks, upload, wait for moderation, `luau -o src/shared/SfxIds.luau`; in game `Sfx.configure(SfxIds, { vfx = Vfx })` + `Sfx.bind(set, part)` plays sound and effect on the same marker (`assets/Sfx.luau`).
-- Motion moved over from another skeleton (video mocap, AI motion, store packs) or made for both R15 and R6: add `accept` blocks (and `"rigs": ["R15", "R6"]`, `idR6`) to `animations.json` and run `scripts/anim_accept.py` in Blender on every clip until it passes: feet on the floor, no sliding against the game's speed, root in place, the prop stays in the hand and out of the body on every frame, loops close, markers present, R6 matches R15 (`references/animation.md` section 9; example `assets/examples/animations.json`). Load with `AnimationSet.new(animator, Animations.specsFor(humanoid))`.
-- Sets of props (weapons, tools, generated models): `scripts/model_batch.py` with a manifest (`assets/examples/models.json`) stands them up, scales them to studs, sets pivots and grip points, keeps them under the triangle budget, closes holes, exports FBX and renders icons from one camera; `--dry-run` first, re-runs redo only what changed (`references/blender.md` section 10). In Studio `ModelSpecs.apply(part)` adds the pivot and grip Attachments.
+- Motion moved over from another skeleton (video mocap, AI motion, store packs) or made for both R15 and R6: add `accept` blocks (and `"rigs": ["R15", "R6"]`, `idR6`) to `animations.json` and run `scripts/anim_accept.py` in Blender on every clip until it passes: feet on the floor, no sliding against the game's speed, root in place, the prop stays in the hand and out of the body on every frame, elbows and knees bend the right way, no twitches, loops close without stopping, markers present, R6 matches R15 (`references/animation.md` section 9; example `assets/examples/animations.json`). Load with `AnimationSet.new(animator, Animations.specsFor(humanoid))`.
+- Sets of props (weapons, tools, generated models): `scripts/model_batch.py` with a manifest (`assets/examples/models.json`) stands them up, scales them to studs, sets pivots and grip points, keeps them under the triangle budget, closes holes, bakes the dense original's detail into maps (`"bake": 512`), exports FBX and renders icons from one camera; `--dry-run` first, re-runs redo only what changed (`references/blender.md` section 10). In Studio `ModelSpecs.apply(part)` adds the pivot and grip Attachments.
+- Stylized characters (NPCs, bosses, anime, chibi, custom StarterCharacter): `references/characters.md` for proportions, face, hair, paint, matte look and budgets; `scripts/bake_maps.py` puts a sculpt's detail on the light mesh; `scripts/blender_check.py` checks skin weights and bends every joint.
 - With Blender MCP tools: follow `references/blender.md` (R15 rig, 30 FPS, in place, small steps with viewport and timeline screenshots), block or build the animation, run `scripts/blender_check.py` through the code tool, export FBX with its settings, then the user imports it in the Animation Editor (`...` > Import > From FBX Animation), adds events and publishes. Character acting and combat polish stay with a human animator; say so instead of shipping a stiff result.
 - After uploading: paste the ids into `animations.json` and run
   `python3 scripts/anim_manifest.py animations.json -o src/shared/Animations.luau` (errors on missing ids unless `--allow-todo`; warns about wrong priorities, loops, missing hit markers, rig mismatches, duplicates).
@@ -138,6 +139,8 @@ Checked against create.roblox.com/docs/animation (editor, events, curve editor, 
 7. Permissions and publishing
 8. Common failures
 9. Retarget acceptance (mocap, AI clips, store animations)
+10. Timing and style in frames (30 FPS)
+11. Creatures with more than two legs
 
 ## 1. Rig decision
 - **Players' own R15 avatars** (most games): animations must work on any body shape and scale; test on a tall, a short and a blocky avatar.
@@ -210,9 +213,62 @@ Motion from another skeleton (FreeMoCap or other video capture, AI motion models
 
 The repeatable check, the same for every clip:
 1. In `animations.json` give each clip an `accept` block: `grounded` + `speed` (the WalkSpeed the game moves the character at; 0 for idles) for clips that keep contact with the ground, `prop` + `grips` (hand bone -> grip point, e.g. the `Grip` from `model_batch.py`) for clips with a prop, `rootMotion` for non-avatar rigs, tolerances at the top level. List `"rigs": ["R15", "R6"]` when both ship. Example: `assets/examples/animations.json` (Walk = ground contact, Chop = katana).
-2. In Blender, keep the clips as actions named like the manifest (`Walk`, and `Walk_R6` on the R6 rig; Fake User on, or Blender drops unused actions when saving), the character's parts bone-parented or skinned, the prop with a grip Empty. Run `blender -b scene.blend --python scripts/anim_accept.py -- animations.json` (or through the Blender MCP code tool). It reports, per clip and rig: feet floating or sinking and the frames, planted feet sliding against `speed`, root travel, the prop leaving the hand (frames, distance), the prop going through each body part (frames per part), loop pops (bone, degrees), markers with their times, and R15 vs R6 differences in length and marker frames. Fix and run again until it passes.
+2. In Blender, keep the clips as actions named like the manifest (`Walk`, and `Walk_R6` on the R6 rig; Fake User on, or Blender drops unused actions when saving), the character's parts bone-parented or skinned, the prop with a grip Empty. Run `blender -b scene.blend --python scripts/anim_accept.py -- animations.json` (or through the Blender MCP code tool). It reports, per clip and rig: feet floating or sinking and the frames, planted feet sliding against `speed`, root travel, the prop leaving the hand (frames, distance), the prop going through each body part (frames per part), elbows and knees bending backwards, twitches and snaps, loop pops (bone, degrees) and loops that stop at their seam, markers with their times, and R15 vs R6 differences in length and marker frames. Fix and run again until it passes.
 3. Look at the reference, the rig and Studio from the same camera side by side (or the rig over the source video); the numbers don't catch style.
 4. After importing and publishing, run `AnimCheck.runAll(Animations)` in Studio (`assets/AnimCheck.luau`): it loads each published clip and reports missing markers, wrong saved looping or priority, and ids that don't load (ownership).
+
+What the motion messages mean:
+
+| Message | Usual cause | Fix |
+| --- | --- | --- |
+| `bends backwards` (FAIL, `jointTolerance` 10 deg) | the joint was turned to reach a target the body doesn't face | turn the hips, then the chest, then the elbow or knee pole; the reported joint last |
+| `folds past 155 deg` (WARN) | the target is too close to the shoulder or hip | move the body away, or open the pose |
+| `flicks out and back` (FAIL, `flickAngle` 25 deg) | one bad mocap frame, an IK pole crossing the limb | delete that key, or smooth the frames around it |
+| `snaps` (WARN, `snapAngle` 60 deg in one frame) | a missing breakdown key; sometimes meant (an impact) | add a key between, or leave it and say why |
+| `turns the long way` (FAIL) | two neighbouring keys hold the same pose with opposite quaternion signs | negate all four values of one key |
+| `stops at the loop point` (WARN, only with `speed`) | the first and last keys ease in and out | linear or matching handles on those two keys |
+
+The three settings go in the top-level `accept` or in one clip's. Shoulders, wrists, ankles and the neck have no limit checks: look at those yourself. Each clip is checked from the rest pose, so a bone without keys shows its rest pose here, while in the game it keeps what a lower-priority animation gives it.
+
+## 10. Timing and style in frames (30 FPS)
+Starting points to playtest, not rules (frame budgets and style table adapted from Keyframe Coach, see `third-party.md`):
+
+| Action | Frames |
+| --- | --- |
+| Walk cycle (2 steps) | 24-36 |
+| Run cycle | 16-22 |
+| Idle loop | 60-120 |
+| Player's light attack | startup 2-5, active 2-4, recovery 8-15 |
+| Player's heavy attack | startup 8-15 |
+| Enemy attack | telegraph 10-30 before the hit |
+| Jump | crouch 3-4, landing 4-8 (rise and fall follow the game's physics) |
+
+A player's wind-up is input lag, so keep it short and put the weight into the follow-through. An enemy's wind-up is the player's warning, so make it long and clear.
+
+| Style | Pose strength | Overshoot | Timing |
+| --- | --- | --- | --- |
+| Realistic | 10-20% past natural | small, settles in 2-4 frames | smooth, few holds |
+| Cartoon | 30-60% past natural | big, settles in 4-8 frames | fast moves, short holds on key poses |
+| Blocky (R6, plain R15) | strong: the pose does all the work, parts don't stretch | medium | snappy; new poses every 2 frames read well |
+| Anime | extreme poses, little in between | small | very fast into a long hold |
+
+Arms, hair, tail and weapon follow the body 1-3 frames late, and left and right limbs shouldn't hit their poses on the same frame.
+
+## 11. Creatures with more than two legs
+For pets, mounts and monsters. A foot's phase is the moment it lands, as a part of one cycle. L1 is the left front leg.
+
+| Gait | Feet land at | Feet on the ground |
+| --- | --- | --- |
+| Four legs, walk ([horse gaits](https://en.wikipedia.org/wiki/Horse_gait)) | left hind 0, left front 0.25, right hind 0.5, right front 0.75 | 2-3 |
+| Four legs, trot ([trot](https://en.wikipedia.org/wiki/Trot)) | diagonal pairs: left hind + right front 0, right hind + left front 0.5 | 2, none for a moment between the beats |
+| Six legs, tripod ([hexapod gait](https://www.pololu.com/docs/0J42/4)) | L1 + R2 + L3 at 0, R1 + L2 + R3 at 0.5 | 3 |
+| Eight legs, two groups of four ([spider study](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC6935789/)) | L1 + R2 + L3 + R4 at 0, R1 + L2 + R3 + L4 at 0.5 | 4 or more |
+
+1. Write each leg's phase down, animate one leg's full cycle (land, push back, lift, swing), copy it to the others and shift each copy by phase x cycle length, with a Cycles modifier so the keys wrap.
+2. Bend the knee or hock while the foot swings forward, or it goes through the floor.
+3. Four legs: the hips ride the hind legs and the chest rides the front ones, each dipping just after its foot lands. Six or eight: keep the body almost level.
+4. Break the symmetry by a frame or two per leg; equal phases look like a machine. The tail follows the hips 2-4 frames late.
+5. In Roblox: a custom rig with an `AnimationController` + `Animator` instead of a Humanoid's R15 joints. `anim_accept.py` only checks R15 and R6: watch these loops from the side at the game's speed.
 
 ## File: references/blender.md
 
@@ -231,6 +287,7 @@ How the skills in this plugin use Blender when the user has a Blender MCP server
 8. VFX and UI renders
 9. blender_check.py
 10. Batch model preparation (model_batch.py)
+11. Baking detail onto a light mesh (bake_maps.py)
 
 ## 1. Detect, ask, offer
 **Detect**: Blender MCP tools are connected when the tool list (including deferred tools: ToolSearch with the query `blender`) has tools from a Blender server, e.g. `execute_blender_code`, `get_scene_info`, `get_object_info`, `get_viewport_screenshot` (names differ between servers; anything under an `mcp__blender...` prefix counts). If connected, say so in one line and use it where section 3 says it helps.
@@ -278,7 +335,7 @@ Not good alone: hand-key quality character acting and combat animation (timing, 
 1. **Rig**: for player avatars use a standard R15 rig. Hierarchy: Root > HumanoidRootNode > LowerTorso > (UpperTorso > Head, LeftUpperArm > LeftLowerArm > LeftHand, RightUpperArm > RightLowerArm > RightHand), LeftUpperLeg > LeftLowerLeg > LeftFoot, RightUpperLeg > RightLowerLeg > RightFoot. (The body spec names the root bone HumanoidRootNode; the animation export guides use HumanoidRootPart; blender_check.py accepts both.) Skeleton scale 1, meshes with zero transforms and scale 1 before skinning. Custom characters: import as Custom and use Adaptive Animation (HumanoidRigDescription) to map them to R15 so any R15 animation plays on them.
 2. **Animate** at 30 FPS (at least 30; other rates make Studio warn about key alignment), with the same character the animation is for. Avatar animations play in place: the root doesn't travel (walk cycles animate on the spot; code moves the character).
 3. **Name markers** you'll need (Hit, Release, Footstep) and list them in `animations.json`. Don't count on Blender timeline markers arriving as Roblox animation events: after import, check the Animation Editor's events track and add any that are missing.
-4. **Check and export**: `blender_check.py` (mode animation) and, for motion moved over from another skeleton, `anim_accept.py` with the manifest (feet on the floor, sliding, root, grip, prop through the body, loops, markers, R15 vs R6; `animation.md` section 9), then FBX with Bake Animation on, one animation per file.
+4. **Check and export**: `blender_check.py` (mode animation) and, for motion moved over from another skeleton, `anim_accept.py` with the manifest (feet on the floor, sliding, root, grip, prop through the body, joints, twitches, loops, markers, R15 vs R6; `animation.md` section 9), then FBX with Bake Animation on, one animation per file.
 5. **Import in Studio**: Avatar tab > Character (R15) or your custom rig, open the Animation Editor (Avatar > Clip Editor), select the rig, `...` > Import > From FBX Animation (From File in newer builds), check the timeline, add events, set priority and looping, Publish to Roblox with the owner account/group. Emotes must be converted to a CurveAnimation (Curve Editor) before publishing.
 6. Paste the id into `animations.json`, run `anim_manifest.py`, play it through AnimationSet.
 
@@ -294,18 +351,118 @@ Not good alone: hand-key quality character acting and combat animation (timing, 
 - Item and shop icons: consistent camera, light and outline across items, transparent background, 256-512 px; hand them to `roblox-ui-designer` as images. `model_batch.py` renders them from one fixed orthographic camera for a whole set.
 
 ## 9. blender_check.py
-`scripts/blender_check.py` reads the open scene and prints errors/warnings (units, FPS, triangles, watertight, transforms, materials, UVs, R15 bone names and parents, leaf bones, root travel). Through MCP: send the whole file to the code tool (set `MODE` and optionally `EXPORT_PATH` at the top; it exports only when there are no errors). From a terminal: `blender -b file.blend --python blender_check.py -- --mode animation --export out.fbx`. It never modifies or saves the .blend.
+`scripts/blender_check.py` reads the open scene and prints errors/warnings (units, FPS, triangles, watertight, transforms, materials, UVs, R15 bone names and parents, leaf bones, root travel, and for skinned meshes the weights: 1 to 4 bones per vertex, adding up to 1, none on the root). Through MCP: send the whole file to the code tool (set `MODE` and optionally `EXPORT_PATH` at the top; it exports only when there are no errors). From a terminal: `blender -b file.blend --python blender_check.py -- --mode animation --export out.fbx`. It never modifies or saves the .blend.
+
+On skinned meshes it also bends every elbow, knee and spine bone by 70 degrees, looks at the mesh and puts the pose back. `drags N vertices far away from it`: stray weights, usually the other arm or the hip (remove that bone from them). `crushes or turns N faces inside out`: the weights change over too short a stretch, or the joint has too few edge loops (three across the joint is a good start). Automatic weights nearly always need `Limit Total` 4 and `Normalize All` first.
 
 ## 10. Batch model preparation (model_batch.py)
 For sets of props (weapons, tools, furniture, image-to-3D output): one manifest, one script, every model fixed the same way. Models from image-to-3D services or asset packs are never ready: they come out at one size (a dagger as long as a hammer), lying down or facing the wrong way, with holes you can see through, extra parts nobody asked for, far too many triangles, and no idea where the hand goes.
 
 - **Sources**: one object per picture or file. For image-to-3D, give each part its own reference on a plain background (sword alone, scabbard alone, pedestal alone) with effects removed (smoke, sparkles, auras turn into solid lumps) and labels cut out; ask for a face limit near the budget (about 1,500 for a small blade, 3,500 for a big one, 6,000 for armor pieces); dry-run paid jobs first and never paste API keys into the chat (log the CLI in through the browser).
-- **Manifest** (`assets/examples/models.json`): per model `source`, `up` and `front` (which source axis points up and which to the front: a blade's sharp edge, the side players see), `studs` (longest side, or `{"z": h}`; a katana is ~4, a spear ~6.5), `pivot` (`bottom` for things that stand, a point name such as `Grip` for held items), `points` (named points as bounding-box fractions: `Grip`, `BladeStart`, `Top`), `keep` (object-name patterns; extras are dropped), `fillHoles`, `maxTriangles` (decimated down to it).
+- **Manifest** (`assets/examples/models.json`): per model `source`, `up` and `front` (which source axis points up and which to the front: a blade's sharp edge, the side players see), `studs` (longest side, or `{"z": h}`; a katana is ~4, a spear ~6.5), `pivot` (`bottom` for things that stand, a point name such as `Grip` for held items), `points` (named points as bounding-box fractions: `Grip`, `BladeStart`, `Top`), `keep` (object-name patterns; extras are dropped), `fillHoles`, `maxTriangles` (decimated down to it), `bake` (texture size: the dense original's detail and colors become a normal and a color map on the decimated model, section 11).
 - **Run**: `blender -b --python scripts/model_batch.py -- models.json --dry-run` prints the plan (source size -> studs, scale factor, triangles before -> after, dropped parts, closed holes, blender_check warnings) and writes nothing; without `--dry-run` it writes `<out>/<name>.fbx` (blender_check settings), `<out>/icons/<name>.png` (fixed camera, transparent), `models.json` and `ModelSpecs.luau`. `--only A,B` and `--force` narrow or redo. Through a Blender MCP code tool: set `MANIFEST` (and `DRY_RUN`) at the top and send the file.
 - **Resume**: `model_batch_state.json` keys every model by its source bytes and its settings. A second run skips what didn't change, redoes what did and retries what failed; the state is written after every model, so a crash or a stopped run continues where it stopped. Change a setting, run it again: only that model is redone.
 - **In Studio**: import the FBX files (3D Importer, or Open Cloud for hundreds), then `ModelSpecs.apply(meshPart)` sets `PivotOffset` and adds the `Grip` / `BladeStart` Attachments (the importer doesn't carry points on static meshes) and warns when a part came in at another scale. Hold items with a `RigidConstraint` from the hand's `RightGripAttachment` to the item's `Grip` Attachment; hit only with the part above `BladeStart`.
 - Axes: Blender +Z up and -Y front become Roblox +Y up and the part's front (-Z, LookVector) with the FBX settings above; check this once on one item in Studio (the `Grip` Attachment should sit on the handle) before importing a whole set.
 - Still by hand: fitting armor or anything worn on the body (fit one side, mirror the other), deciding the style and checking each icon and in-game look.
+
+## 11. Baking detail onto a light mesh (bake_maps.py)
+Roblox takes 20,000 triangles per mesh, and a prop should have far fewer. Decimating a sculpt or a generated model alone wipes out seams, wrinkles and engravings; a normal map keeps them.
+
+- **Props**: add `"bake": 512` to the model in `models.json`. `model_batch.py` bakes the original onto the decimated copy it just made (they line up by themselves), and the FBX carries the maps. Models already under their budget keep their own materials.
+- **A light mesh made by hand, or a character**: `blender -b --python scripts/bake_maps.py -- dense.glb light.fbx --out build/maps --size 1024`, or two object names in the open scene (`blender -b hero.blend --python scripts/bake_maps.py -- HeroDense Hero`) to keep the rig. Same place, rotation and scale, rest pose. `--dry-run` only measures the fit.
+- **Size**: Roblox's guide is 256 px for about 2x2x2 studs, 512 for 4x4x4, 1024 for a whole character. The importer takes up to 4096, but every phone pays for it.
+- **What it makes**: `<Name>_Color.png` and `<Name>_Normal.png` (OpenGL, tangent space) for a `SurfaceAppearance`. There is no light in the color, so set the scene's lighting in Studio. It makes no roughness or metalness map: a color can't tell them apart, so paint those or leave them out.
+- **When it complains**: `don't line up` means a moved, turned or rescaled mesh. `UV islands overlap` is fine for flat colors but smears a normal map: `--new-uv`. `point into the model` means the light mesh misses a fold there. Always look at the result under a low side light.
+- Don't decimate a mesh that bends (a one-piece character): rebuild it with edge loops at the joints, then bake onto that. `references/characters.md` has the whole route.
+
+## File: references/characters.md
+
+# Stylized low-poly characters for Roblox
+
+From an idea or a drawing to a rigged character in Studio: NPCs, bosses, custom StarterCharacters, anime and chibi looks. Build steps adapted from CodePawl's character skills (`third-party.md`); limits checked against create.roblox.com (avatar/character-bodies/specifications, art/modeling/specifications, texture-specifications) on 27 December 2026. Tools and checks: `blender.md`. Motion: `animation.md`.
+
+## Contents
+1. Decide first
+2. Budgets
+3. Body
+4. Head, face and hair
+5. Paint and maps
+6. Rig and weights
+7. Into Studio
+8. Faults and fixes
+
+## 1. Decide first
+Ask only what isn't known: player character or NPC, R15 or a custom rig, style with one or two references, how close the camera gets, how many are on screen at once. Then show a grey blockout from the front, side and three-quarter view before any detail.
+
+- **Original design only.** Roblox removes characters copied from anime, films or other games. Take proportions, line and mood from a style, not a known face, outfit, name or logo.
+- **15 separate parts** (one mesh per R15 part, bone-parented): simplest, no weights, joints hidden by overlapping round ends. Right for blocky and most low-poly looks.
+- **One skinned mesh**: smooth elbows and knees, needs edge loops and clean weights (section 6).
+- **R6** has no elbows or knees and suits only blocky designs. Check that the game allows it.
+
+## 2. Budgets
+Roblox's limits for avatar bodies on the Marketplace, and a sensible ceiling for any humanoid:
+
+| Part | Triangles at most |
+| --- | --- |
+| Head | 4,000 |
+| Upper + lower torso | 1,750 |
+| Each arm with its hand | 1,248 |
+| Each leg with its foot | 1,248 |
+| Whole body | 10,742 |
+
+A low-poly NPC needs 1,000-3,000 in all. Any other mesh: 20,000 at most, one material, closed, UVs within 0-1. Many enemies on screen: stay at the low end and share one texture.
+
+## 3. Body
+1. Measure the reference: how many heads tall (chibi 2-3, anime 6-7, realistic 7-8), and the heights of chin, shoulders, elbows, waist, crotch and knees. Write the numbers down and build to them.
+2. Block out big parts with a Mirror modifier (Clipping on). Compare front, side and three-quarter views; the silhouette has to work in plain black.
+3. Clothes are their own shapes: a jacket hem, cuff or boot top that steps outwards reads better than a painted line. Delete faces nobody sees inside sleeves and collars, then close what's left.
+4. Arms and legs: 5-8 sides. Skinned joints get three edge loops across elbow, knee, shoulder and hip. Rest pose: a very slight bend, knees forward and elbows back, so IK knows which way to fold.
+5. Hands: a mitten with a thumb is enough at normal camera distance.
+6. Apply the Mirror before making left and right differ (hair, pockets, scars).
+
+## 4. Head, face and hair
+Never a box with a face painted on one flat side: from the side it reads as a mask.
+- **Face**: a front patch with a real profile. Match the front view first, then pull rows in the side view: nose tip furthest, then brow and chin, and cheeks, temples and jaw corners back. Close the underside of the jaw.
+- **Eyes**: large, a little below the middle of the face. Eye width about a third of the face's width; the upper lash line is the heaviest mark, the lower one thin. Small, high or wide-set eyes are why a face looks wrong: measure them on the reference.
+- **Expressions and blinking**: give the face its own mesh with its own texture, and swap the texture in code (`neutral`, `blink`, `happy`, `hurt`). Preload them, or the first blink flashes.
+- **Hair**: a cap over the skull, then bangs, side locks and back as tapered chunks with pointed tips. Few big shapes, 90-160 triangles for a simple style, more only near the camera. Each chunk has thickness: a single-sided card disappears from behind. Break the symmetry last.
+
+## 5. Paint and maps
+- UV map before painting. Flat colors first, then two or three steps per color (light, base, shadow), darker under the chin, hair and hem. No gradients over whole parts.
+- Give the face and hands more texels than the soles. Leave 8 px around islands at 1024.
+- One 1024 px texture covers a character; 512 is enough for a crowd NPC.
+- **Matte cartoon look**: a `SurfaceAppearance` with your color map and a plain white roughness map (white = fully rough), no metalness. Without it, light glares off smooth plastic.
+- A sculpted original: bake its wrinkles and seams with `scripts/bake_maps.py` (`blender.md` section 11).
+- In Blender, look at colors with View Transform `Standard`: the default one greys them.
+
+## 6. Rig and weights
+- R15: Roblox's bone names and parents exactly, 1 unit = 1 stud, transforms applied, all scales 1.
+- Hair, hats and the head's own parts follow `Head` 100%, a stiff collar or armor plate its one bone 100%. Automatic weights bleed the shoulder into the hair: fix that first.
+- Blend elbows and knees over about the limb's own thickness. A sudden change turns faces inside out.
+- At most 4 bones per vertex, adding up to 1, none on the root.
+- Run `scripts/blender_check.py`: it checks all of this and bends every elbow, knee and spine bone 70 degrees.
+
+## 7. Into Studio
+1. Export with `blender_check.py --export` and import with the 3D Importer: R15 rig type for R15 names, Custom otherwise. Custom rigs can use R15 animations through Adaptive Animation (`animation.md` section 1).
+2. Add the `SurfaceAppearance`. Check it at noon and at night in the game's own lighting, from the game's camera, next to a normal avatar.
+3. Play idle, walk and one attack before finishing the details: problems at the shoulders and hips show there first.
+4. `CollisionFidelity` `Box` on body parts, and `CanCollide`, `CanQuery` and `CanTouch` off on hair and decoration.
+5. Upload with the account or group that owns the game, and wait for moderation before a release.
+
+## 8. Faults and fixes
+
+| What you see | Cause | Fix |
+| --- | --- | --- |
+| Crease or dark line down the middle | faces left on the mirror plane | delete them, Clipping on, merge by distance |
+| Hair or collar stretches with the arm | automatic weights bled over | hair to `Head` 100%, collar to `UpperTorso` 100% |
+| A vertex shoots away | weights add up to more than 1 | Normalize All |
+| Knee folds the wrong way with IK | leg was perfectly straight at rest | bend it slightly forward at rest |
+| Kneepad or stripe smears down the shin | one long face carries it | add an edge loop above and below |
+| See-through gaps at neck or cuffs | missing underside faces | close them and paint them in the shadow color |
+| Flat face like a mask | no profile in the side view | section 4: nose, brow, cheeks and jaw |
+| Looks washed out next to the drawing | Blender's view transform, or Studio's exposure | `Standard` in Blender, then `Lighting.ExposureCompensation` and color correction in Studio |
+| Lit side looks like wet plastic | no roughness map | white roughness map (section 5) |
 
 ## File: references/sfx.md
 
@@ -355,6 +512,45 @@ Every moment row that has a sound gets one entry (`scripts/sfx_manifest.py` docu
 
 ## 6. What stays human
 The checker measures; it can't hear. An explosion that sounds like a balloon losing air passes every number. A person listens to every take (`picked`), and to the moment in a playtest with the animation and the effect.
+
+## File: references/third-party.md
+
+# Third-party notices
+
+Parts of this skill are adapted from works under the MIT License. Keep this file with the skill when you copy it. Everything else in the skill is under this repository's own license.
+
+| Here | Adapted from | Copyright |
+| --- | --- | --- |
+| `scripts/bake_maps.py` | `bake_ai_mesh.py` (sculpt-models) | (c) 2026 CodePawl |
+| bend test in `scripts/blender_check.py` | `blender_asset_gates.py` (use-3d-software) | (c) 2026 CodePawl |
+| `references/characters.md` | model-characters | (c) 2026 CodePawl |
+| `references/animation.md` sections 10 and 11 | Keyframe Coach | (c) 2026 Guilherme Mateus |
+
+They were changed: rewritten for Roblox's limits, rigs and import, with different checks and thresholds.
+
+## MIT License
+
+Copyright (c) 2026 CodePawl
+
+Copyright (c) 2026 Guilherme Mateus
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## File: references/vfx.md
 
@@ -461,6 +657,7 @@ Scripts and assets of this skill. Download them from https://github.com/G3LO1/ge
 - `assets/textures/star.png`
 - `scripts/anim_accept.py`
 - `scripts/anim_manifest.py`
+- `scripts/bake_maps.py`
 - `scripts/blender_check.py`
 - `scripts/flipbook.py`
 - `scripts/make_textures.py`

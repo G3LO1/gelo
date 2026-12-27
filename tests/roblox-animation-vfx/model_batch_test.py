@@ -159,6 +159,24 @@ ok(summary["done"] == 1 and json.load(open(os.path.join(out, "models.json")))["P
 summary = run(manifest, force=True, only=["Katana"])
 ok(summary["done"] == 1 and summary["skipped"] == 0, "--force --only Katana redoes just Katana")
 
+print("baked detail")
+data["models"][1]["bake"] = 128
+json.dump(data, open(manifest, "w"), indent=1)
+before = mtimes(out)
+summary = run(manifest, dry_run=True)
+ok(summary["planned"] == 1 and not os.path.exists(os.path.join(out, "textures")), f"dry run plans the bake and writes nothing ({summary})")
+summary = run(manifest)
+spear = json.load(open(os.path.join(out, "models.json")))["Spear"]
+normal_map = os.path.join(out, "textures", "Spear_Normal.png")
+ok(summary["done"] == 1 and summary["skipped"] == 2 and spear["maps"] == ["textures/Spear_Normal.png"] and os.path.exists(normal_map), f"\"bake\" redoes only that model; no color map without colors ({spear.get('maps')})")
+ok(spear["triangles"] <= 1500, f"still under its budget ({spear['triangles']})")
+measure_fbx(os.path.join(out, "Spear.fbx"))
+images = [i.name for i in bpy.data.images if i.name.startswith("Spear_Normal")]
+ok(len([o for o in bpy.context.scene.objects if o.type == "MESH"]) == 1 and images, f"the FBX has the light mesh alone, with its map ({images})")
+os.remove(normal_map)
+summary = run(manifest)
+ok(summary["done"] == 1 and os.path.exists(normal_map), "a deleted map is made again")
+
 print("failures, retries, manifest errors")
 data["models"].append({"name": "Hammer", "source": "raw/Hammer.obj", "studs": 5})
 json.dump(data, open(manifest, "w"), indent=1)
@@ -178,6 +196,7 @@ for bad, needle in (
     ({"name": "X", "source": "a.obj", "studs": 1, "maxTriangles": 50000}, "maxTriangles must be"),
     ({"name": "Bad Name", "source": "a.obj", "studs": 1}, "Luau identifier"),
     ({"name": "X", "source": "a.obj", "studs": 1, "colour": 1}, "unknown key"),
+    ({"name": "X", "source": "a.obj", "studs": 1, "bake": 100}, "bake must be one of"),
 ):
     json.dump({"models": [bad]}, open(os.path.join(work, "bad.json"), "w"))
     try:

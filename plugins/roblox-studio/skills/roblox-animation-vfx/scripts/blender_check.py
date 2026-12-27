@@ -5,22 +5,30 @@ Run it inside Blender:
     (e.g. execute_blender_code); set MODE / EXPORT_PATH below first if needed;
   - from a terminal: blender -b scene.blend --python blender_check.py -- [--mode animation|model|auto] [--export out.fbx]
 
-It only reads the scene, except export_fbx(), which writes the file you ask for. It never
-changes or saves the .blend.
+It only reads the scene, except export_fbx(), which writes the file you ask for. The bend test
+poses the rig and puts it back. It never changes or saves the .blend.
 
 Checks (from create.roblox.com: art/blender, art/modeling/export-requirements, specifications,
 avatar/character-bodies/specifications, export-avatar-animations guides):
   scene    unit system None (1 Blender unit = 1 stud), degrees, frame rate 30 for animations
   meshes   <= 20,000 triangles, watertight, applied scale/rotation, UVs, one material
+  skin     every vertex follows 1 to 4 bones with weights that add up to 1, none follows the root, and
+           a 70 degree bend of each elbow, knee and spine bone drags no far-off vertices and
+           crushes no faces or turns them inside out (bend test adapted from blender_asset_gates.py, MIT License,
+           Copyright (c) 2026 CodePawl: see references/third-party.md)
   rig      standard R15 bone names and hierarchy (when the armature looks like an R15 rig),
            no leaf/_end bones, armature scale 1
   anim     in place (no HumanoidRootNode/HumanoidRootPart travel), keyframes present, length
 """
 
 import math
+import re
 import sys
 
-import bpy
+import bpy  # first: with the bpy module from PyPI, mathutils only exists after it
+
+from mathutils import Matrix  # noqa: E402
+from mathutils.geometry import intersect_point_line  # noqa: E402
 
 MODE = "auto"  # "auto" | "animation" | "model"
 EXPORT_PATH = None  # e.g. "/path/Chop.fbx": export with Roblox settings after a clean check
@@ -45,6 +53,10 @@ R15_PARENTS = {
     "RightLowerLeg": "RightUpperLeg",
     "RightFoot": "RightLowerLeg",
 }
+MAX_INFLUENCES = 4
+BEND_DEGREES = 70
+COLLAPSED_AREA = 0.15  # of the face's area at rest
+BEND_BONES = re.compile(r"fore ?arm|lower ?arm|elbow|lower ?leg|shin|calf|knee|spine|upper ?torso", re.IGNORECASE)
 ROOT_NAMES = ("HumanoidRootNode", "HumanoidRootPart")  # body spec vs. animation guides
 
 
@@ -166,6 +178,108 @@ def check_rig(report, armature):
             report.add("ERROR", where, f"{name} is parented to {actual}, R15 needs {expected}")
 
 
+def deformed(obj, depsgraph):
+    """World positions of the vertices, and the area and normal of every face, as posed."""
+    evaluated = obj.evaluated_get(depsgraph)
+    mesh = evaluated.to_mesh()
+    turn = obj.matrix_world.to_3x3().inverted().transposed()
+    try:
+        return [obj.matrix_world @ v.co for v in mesh.vertices], [(p.area, (turn @ p.normal).normalized()) for p in mesh.polygons]
+    finally:
+        evaluated.to_mesh_clear()
+
+
+def check_weights(report, armature, obj):
+    """Skin weights of one mesh. Returns the bones it follows."""
+    where = f"mesh {obj.name}"
+    deforming = {bone.name for bone in armature.data.bones if bone.use_deform}
+    names = {group.index: group.name for group in obj.vertex_groups if group.name in deforming}
+    loose = crowded = uneven = rooted = 0
+    used = set()
+    for vertex in obj.data.vertices:
+        weights = {names[g.group]: g.weight for g in vertex.groups if g.group in names and g.weight > 1e-4}
+        used |= set(weights)
+        loose += not weights
+        crowded += len(weights) > MAX_INFLUENCES
+        uneven += bool(weights) and abs(sum(weights.values()) - 1) > 0.015
+        rooted += any(name in ROOT_NAMES for name in weights)
+    if loose:
+        report.add("ERROR", where, f"{loose} vertices follow no bone and stay behind when it moves (give them weights)")
+    if crowded:
+        report.add("ERROR", where, f"{crowded} vertices follow more than {MAX_INFLUENCES} bones, Roblox's limit (Weights > Limit Total)")
+    if uneven:
+        report.add("WARN", where, f"{uneven} vertices have weights that don't add up to 1 (Weights > Normalize All)")
+    if rooted:
+        report.add("WARN", where, f"{rooted} vertices follow the root bone; Roblox wants none on it")
+    return used
+
+
+def check_skin(report, armature):
+    """Weights of every mesh skinned to the rig, then a bend test of its elbows, knees and spine."""
+    skins = {}
+    for obj in bpy.context.scene.objects:
+        if obj.type == "MESH" and obj.visible_get() and any(m.type == "ARMATURE" and m.object == armature for m in obj.modifiers):
+            skins[obj] = check_weights(report, armature, obj)
+    followed = set().union(*skins.values()) if skins else set()
+    bones = [pose for pose in armature.pose.bones if BEND_BONES.search(pose.name) and pose.name in followed]
+    if not bones:
+        return
+    saved = {pose.name: pose.matrix_basis.copy() for pose in armature.pose.bones}
+    position = armature.data.pose_position
+    size = armature.matrix_world.to_scale().x
+
+    def posed():
+        bpy.context.view_layer.update()
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        return {obj: deformed(obj, depsgraph) for obj in skins}
+
+    try:
+        armature.data.pose_position = "POSE"
+        for pose in armature.pose.bones:
+            pose.matrix_basis = Matrix.Identity(4)
+        rest = posed()
+        heights = [p.z for points, _ in rest.values() for p in points]
+        height = max(max(heights) - min(heights), 1e-6)
+        for bone in bones:
+            chain = (bone, *bone.children_recursive)
+            # joint to joint as well: the tails of bones imported from FBX point anywhere
+            segments = [(armature.matrix_world @ b.head, armature.matrix_world @ end) for b in chain for end in (b.tail, *(child.head for child in b.children))]
+            reach = max(bone.bone.length * size, height * 0.2)
+            before = bone.matrix.to_quaternion()
+            bone.matrix_basis = Matrix.Rotation(math.radians(BEND_DEGREES), 4, "X")
+            bent = posed()
+            world = armature.matrix_world.to_quaternion()
+            turn = world @ bone.matrix.to_quaternion() @ before.inverted() @ world.inverted()
+            bone.matrix_basis = Matrix.Identity(4)
+            for obj, (points, faces) in bent.items():
+                old_points, old_faces = rest[obj]
+                dragged = sum(1 for old, new in zip(old_points, points) if (new - old).length > height * 0.01 and far_from(old, segments, reach))
+                # a face may turn as far as the bone does; one that faces away from both ends of that turn is inside out
+                broken = sum(
+                    1
+                    for (old_area, old_normal), (area, normal) in zip(old_faces, faces)
+                    if old_area > 1e-9 and (area < old_area * COLLAPSED_AREA or max(normal.dot(old_normal), normal.dot(turn @ old_normal)) < 0)
+                )
+                if dragged:
+                    report.add("WARN", f"mesh {obj.name}", f"bending {bone.name} drags {dragged} vertices far away from it (stray weights: remove {bone.name} from them)")
+                if broken > len(faces) // 1000:  # one sliver in thousands doesn't show
+                    report.add("WARN", f"mesh {obj.name}", f"bending {bone.name} {BEND_DEGREES} deg crushes or turns {broken} faces inside out (smooth the weights across the joint, or add an edge loop on each side)")
+    finally:
+        for pose in armature.pose.bones:
+            pose.matrix_basis = saved[pose.name]
+        armature.data.pose_position = position
+        bpy.context.view_layer.update()
+
+
+def far_from(point, segments, reach):
+    for head, tail in segments:
+        on_line, share = intersect_point_line(point, head, tail) if (tail - head).length > 1e-6 else (head, 0)
+        nearest = head if share <= 0 else tail if share >= 1 else on_line
+        if (point - nearest).length <= reach:
+            return False
+    return True
+
+
 def check_animation(report, armature):
     where = f"animation on {armature.name}"
     data = armature.animation_data
@@ -205,6 +319,7 @@ def check(mode=MODE):
     check_meshes(report, mode)
     for armature in armatures:
         check_rig(report, armature)
+        check_skin(report, armature)
         if mode == "animation":
             check_animation(report, armature)
     if mode == "animation" and not armatures:
