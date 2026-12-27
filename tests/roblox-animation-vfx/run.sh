@@ -2,7 +2,7 @@
 # Tests for the roblox-animation-vfx skill: Vfx presets against Roblox's API database, the
 # showcase model, AnimationSet behaviour, the manifest validator/generator, flipbook sheets
 # (flipbook.py pack/check/preview), the textures, and with bpy blender_check.py and the
-# model_batch.py pipeline (+ its ModelSpecs.luau under Lune) and anim_accept.py; sound effects
+# model_batch.py pipeline (+ its ModelSpecs.luau under Lune), bake_maps.py and anim_accept.py; sound effects
 # (sfx_manifest.py on generated takes, Sfx.luau).
 # Needs: python3 + pillow, lune. Run from the repo root: bash tests/roblox-animation-vfx/run.sh
 set -u
@@ -45,6 +45,7 @@ python3 $SKILL/scripts/anim_manifest.py $EX --allow-todo -o $TMP/ExampleAnimatio
 	&& ok "example manifest: R15 + R6 specs, 4 todo ids (R15 and R6), specsFor()" || { bad "example manifest:"; cat $TMP/ex.txt; }
 python3 $SKILL/scripts/anim_manifest.py $HERE/bad_accept.json > $TMP/bad.txt; [ $? -eq 1 ] && ok "bad accept manifest exits 1" || bad "bad accept exit code"
 expect "manifest: accept.slideTolerance must be a number >= 0" "negative tolerance"
+expect "manifest: accept.jointTolerance must be a number >= 0" "negative joint tolerance"
 expect "manifest: accept.grounded is not a known setting" "per-animation key at manifest level"
 expect "Walk: no R6 asset id yet \(idR6" "missing idR6 when the game ships R6"
 expect "Walk: locomotion without 'accept'" "locomotion not covered by acceptance"
@@ -181,6 +182,10 @@ if [ -n "${BPY_PYTHON:-}" ] || python3 -c "import bpy" 2>/dev/null; then
 	"${BPY_PYTHON:-python3}" $HERE/model_batch_test.py $SKILL/scripts/model_batch.py $SKILL/assets/examples/models.json "$TMP" > $TMP/batch.txt 2>&1; code=$?
 	grep -E "^  (ok  |FAIL) [^ ]|passed" $TMP/batch.txt
 	[ $code -eq 0 ] && ok "model_batch_test.py" || { bad "model_batch_test.py"; tail -20 $TMP/batch.txt; }
+	echo "bake_maps.py (dense slab onto a plain box: normal and color maps, fit, UVs, open scene)"
+	"${BPY_PYTHON:-python3}" $HERE/bake_maps_test.py $SKILL/scripts/bake_maps.py "$TMP" > $TMP/bake.txt 2>&1; code=$?
+	grep -E "^  (ok  |FAIL) [^ ]|passed" $TMP/bake.txt
+	[ $code -eq 0 ] && ok "bake_maps_test.py" || { bad "bake_maps_test.py"; tail -20 $TMP/bake.txt; }
 	echo "anim_accept.py (R15 + R6 scene: ground contact Walk, Chop with a katana, broken variants)"
 	"${BPY_PYTHON:-python3}" $HERE/anim_accept_test.py $SKILL/scripts/anim_accept.py $SKILL/assets/examples/animations.json "$TMP/accept" > $TMP/accept.txt 2>&1; code=$?
 	grep -E "^  (ok  |FAIL) [^ ]|passed" $TMP/accept.txt

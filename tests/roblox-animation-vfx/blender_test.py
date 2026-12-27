@@ -164,5 +164,69 @@ animate(rig)
 report, _ = check("animation")
 ok(report.count("ERROR") == 0, "HumanoidRootPart naming (animation guides) is accepted too", report)
 
+
+def skin_limb(rig, name, cuts=12, weights=None, side=1):
+    """A closed tube down one arm, skinned to the upper and lower arm. weights(z) -> {bone: weight}."""
+    bpy.ops.mesh.primitive_cylinder_add(vertices=12, radius=0.15, depth=1.0, location=(0.8 * side, 0, 2.7))
+    obj = bpy.context.active_object
+    obj.name = name
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.bisect(plane_co=(0, 0, 2.7), plane_no=(0, 0, 1))
+    for i in range(cuts):
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.mesh.bisect(plane_co=(0, 0, 2.25 + 0.9 * i / cuts), plane_no=(0, 0, 1))
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    for vertex in obj.data.vertices:
+        for bone, weight in weights(vertex.co.z).items():
+            group = obj.vertex_groups.get(bone) or obj.vertex_groups.new(name=bone)
+            group.add([vertex.index], weight, "REPLACE")
+    obj.modifiers.new("Armature", "ARMATURE").object = rig
+    obj.parent = rig
+    return obj
+
+
+ARM_R15 = [(n, p, (0.8, 0, {"LeftUpperArm": 3.2, "LeftLowerArm": 2.7, "LeftHand": 2.2}[n]) if n in ("LeftUpperArm", "LeftLowerArm", "LeftHand") else h) for n, p, h in R15]
+
+
+def smooth(z):
+    lower = min(1.0, max(0.0, (2.85 - z) / 0.3))
+    return {bone: w for bone, w in (("LeftUpperArm", 1 - lower), ("LeftLowerArm", lower)) if w > 0}
+
+
+def skin_report(weights, **options):
+    reset()
+    rig = make_rig(ARM_R15)
+    skin_limb(rig, "Arm", weights=weights, **options)
+    return check("model")[0], rig
+
+
+print("skin weights and bend test")
+report, rig = skin_report(smooth)
+ok(not any("weight" in m or "bend" in m.lower() for l, w, m in report.lines if l != "INFO"), "a clean arm has nothing to report", report)
+report, _ = skin_report(lambda z: smooth(z) if z < 3.1 else {})
+ok(has(report, "ERROR", "mesh Arm: 24 vertices follow no bone") or has(report, "ERROR", "vertices follow no bone"), "vertices without weights", report)
+report, _ = skin_report(lambda z: {b: 0.2 for b in ("LeftUpperArm", "LeftLowerArm", "LeftHand", "UpperTorso", "LowerTorso")})
+ok(has(report, "ERROR", "more than 4 bones"), "more than 4 influences", report)
+report, _ = skin_report(lambda z: {"LeftUpperArm": 0.5})
+ok(has(report, "WARN", "don't add up to 1"), "weights not normalized", report)
+report, _ = skin_report(lambda z: {"HumanoidRootNode": 1.0})
+ok(has(report, "WARN", "follow the root bone"), "weights on the root bone", report)
+report, _ = skin_report(lambda z: {"LeftUpperArm" if z > 2.7 else "LeftLowerArm": 1.0}, cuts=40)
+ok(has(report, "WARN", "bending LeftLowerArm 70 deg crushes or turns"), "weights that switch in one tight ring turn faces inside out", report)
+reset()
+rig = make_rig(ARM_R15)
+skin_limb(rig, "Arm", weights=smooth)
+skin_limb(rig, "OtherArm", weights=lambda z: {"LeftLowerArm": 0.4, "RightUpperArm": 0.6}, side=-1)
+rig.pose.bones["LeftLowerArm"].rotation_mode = "XYZ"
+rig.pose.bones["LeftLowerArm"].rotation_euler = (0.3, 0, 0)
+bpy.context.view_layer.update()
+pose_before = rig.pose.bones["LeftLowerArm"].matrix_basis.copy()
+report, _ = check("model")
+ok(has(report, "WARN", "mesh OtherArm: bending LeftLowerArm drags") and not has(report, "WARN", "mesh Arm: bending"), "stray weights on the other arm", report)
+same = max(abs(a - b) for x, y in zip(pose_before, rig.pose.bones["LeftLowerArm"].matrix_basis) for a, b in zip(x, y)) < 1e-5
+ok(same and rig.pose.bones["LeftLowerArm"].rotation_mode == "XYZ", "the pose is put back")
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

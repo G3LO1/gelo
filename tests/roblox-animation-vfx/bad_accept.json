@@ -2,7 +2,7 @@
   "rig": "R15",
   "rigs": ["R15", "R6"],
   "owner": "group 1234567",
-  "accept": { "slideTolerance": -1, "grounded": true },
+  "accept": { "slideTolerance": -1, "jointTolerance": -5, "grounded": true },
   "animations": [
     { "name": "Walk", "id": 31, "priority": "Movement", "looped": true },
     { "name": "Chop", "id": 32, "idR6": 32, "priority": "Action", "looped": false, "markers": ["Hit"],

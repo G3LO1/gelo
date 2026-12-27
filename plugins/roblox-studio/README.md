@@ -107,7 +107,8 @@ plugins/roblox-studio/
     │   └── scripts/check_store_assets.py
     └── roblox-animation-vfx/
         ├── SKILL.md
-        ├── references/             # animation, vfx, blender
-        ├── scripts/                # anim_manifest.py, vfx_showcase.luau, make_textures.py, blender_check.py
+        ├── references/             # animation, vfx, sfx, blender, characters
+        ├── scripts/                # anim_manifest.py, vfx_showcase.luau, make_textures.py, blender_check.py,
+        │                           # model_batch.py, bake_maps.py, anim_accept.py
         └── assets/                 # Vfx.luau, AnimationSet.luau, textures/
 ```
